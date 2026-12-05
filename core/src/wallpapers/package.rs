@@ -168,16 +168,24 @@ fn relative_name(root: &Path, path: &Path) -> Result<String> {
         .join("/"))
 }
 
-/// Reads only the manifest.
+/// Reads only the manifest. `package` is a `.livewall` archive or an
+/// unpacked package folder containing `livewall.json`.
 pub fn read_manifest(package: &Path) -> Result<Manifest> {
-    let file = File::open(package).context(|| format!("cannot open {}", package.display()))?;
-    let mut archive = ZipArchive::new(BufReader::new(file))?;
-    let mut raw = String::new();
-    archive
-        .by_name(MANIFEST)
-        .map_err(|_| Error::Package("the package has no livewall.json manifest".into()))?
-        .read_to_string(&mut raw)
-        .context(|| "cannot read manifest".to_string())?;
+    let raw = if package.is_dir() {
+        std::fs::read_to_string(package.join(MANIFEST))
+            .context(|| format!("cannot read {}", package.join(MANIFEST).display()))?
+    } else {
+        let file =
+            File::open(package).context(|| format!("cannot open {}", package.display()))?;
+        let mut archive = ZipArchive::new(BufReader::new(file))?;
+        let mut raw = String::new();
+        archive
+            .by_name(MANIFEST)
+            .map_err(|_| Error::Package("the package has no livewall.json manifest".into()))?
+            .read_to_string(&mut raw)
+            .context(|| "cannot read manifest".to_string())?;
+        raw
+    };
     let manifest: Manifest = serde_json::from_str(&raw)?;
     if manifest.format > FORMAT {
         return Err(Error::Package(
@@ -191,6 +199,12 @@ pub fn read_manifest(package: &Path) -> Result<Manifest> {
 /// with the absolute entry location.
 pub fn extract(package: &Path, destination: &Path) -> Result<(Manifest, String)> {
     let manifest = read_manifest(package)?;
+    if package.is_dir() {
+        crate::utils::copy_dir(package, destination)?;
+        let _ = std::fs::remove_file(destination.join(MANIFEST));
+        let location = entry_location(&manifest, destination)?;
+        return Ok((manifest, location));
+    }
     let file = File::open(package).context(|| format!("cannot open {}", package.display()))?;
     let mut archive = ZipArchive::new(BufReader::new(file))?;
     std::fs::create_dir_all(destination)
@@ -228,7 +242,13 @@ pub fn extract(package: &Path, destination: &Path) -> Result<(Manifest, String)>
             .context(|| format!("cannot extract {}", target.display()))?;
     }
 
-    let location = if manifest.kind == WallpaperKind::Url {
+    let location = entry_location(&manifest, destination)?;
+    Ok((manifest, location))
+}
+
+/// Absolute location of the manifest's entry inside `root` (or the URL).
+fn entry_location(manifest: &Manifest, root: &Path) -> Result<String> {
+    Ok(if manifest.kind == WallpaperKind::Url {
         manifest.entry.clone()
     } else {
         let entry = Path::new(&manifest.entry);
@@ -239,7 +259,7 @@ pub fn extract(package: &Path, destination: &Path) -> Result<(Manifest, String)>
         {
             return Err(Error::Package("invalid entry in manifest".into()));
         }
-        let path = destination.join(entry);
+        let path = root.join(entry);
         if !path.is_file() {
             return Err(Error::Package(format!(
                 "the entry file {} is missing",
@@ -247,8 +267,7 @@ pub fn extract(package: &Path, destination: &Path) -> Result<(Manifest, String)>
             )));
         }
         path.to_string_lossy().into_owned()
-    };
-    Ok((manifest, location))
+    })
 }
 
 #[cfg(test)]
@@ -336,5 +355,26 @@ mod tests {
         zip.write_all(b"x").unwrap();
         zip.finish().unwrap();
         assert!(matches!(read_manifest(&package), Err(Error::Package(_))));
+    }
+
+    #[test]
+    fn unpacked_folder_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("aurora");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("aurora.hlsl"), b"float4 x;").unwrap();
+        std::fs::write(source.join("preview.jpg"), b"jpg").unwrap();
+        std::fs::write(
+            source.join(MANIFEST),
+            r#"{"format":1,"title":"Aurora","kind":"shader","entry":"aurora.hlsl"}"#,
+        )
+        .unwrap();
+        let out = dir.path().join("out");
+        let (manifest, location) = extract(&source, &out).unwrap();
+        assert_eq!(manifest.title, "Aurora");
+        assert_eq!(manifest.kind, WallpaperKind::Shader);
+        assert!(location.ends_with("aurora.hlsl"));
+        assert!(out.join("preview.jpg").is_file());
+        assert!(!out.join(MANIFEST).exists());
     }
 }

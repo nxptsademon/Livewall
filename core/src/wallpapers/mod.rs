@@ -114,6 +114,7 @@ impl Library {
         origin: WallpaperOrigin,
     ) -> Result<Imported> {
         let hash = match candidate {
+            Candidate::Package { path } if path.is_dir() => utils::fingerprint_dir(path)?,
             Candidate::File { path, .. } | Candidate::Package { path } => utils::fingerprint(path)?,
             Candidate::WebFolder { dir } => utils::fingerprint_dir(dir)?,
         };
@@ -359,8 +360,10 @@ impl Library {
         width: u32,
     ) -> Result<()> {
         let (source, source_kind) = match kind {
-            WallpaperKind::Url | WallpaperKind::Shader => return Ok(()),
-            WallpaperKind::Web => match find_preview(Path::new(location)) {
+            WallpaperKind::Url => return Ok(()),
+            // Web and shader wallpapers can ship a preview image next to
+            // their entry file (preview.jpg, thumbnail.png, ...).
+            WallpaperKind::Web | WallpaperKind::Shader => match find_preview(Path::new(location)) {
                 Some(preview) => (preview, WallpaperKind::Image),
                 None => return Ok(()),
             },

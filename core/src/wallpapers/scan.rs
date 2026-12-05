@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use livewall_protocol::WallpaperKind;
 
-use super::package::EXTENSION as PACKAGE_EXTENSION;
+use super::package::{EXTENSION as PACKAGE_EXTENSION, MANIFEST as PACKAGE_MANIFEST};
 use crate::models::ImportFailure;
 
 const MAX_DEPTH: usize = 6;
@@ -16,7 +16,7 @@ pub enum Candidate {
     File { path: PathBuf, kind: WallpaperKind },
     /// A folder whose `index.html` is the wallpaper entry point.
     WebFolder { dir: PathBuf },
-    /// A `.livewall` package.
+    /// A `.livewall` package, or an unpacked package folder.
     Package { path: PathBuf },
 }
 
@@ -92,6 +92,12 @@ fn has_assets(dir: &Path) -> bool {
 }
 
 fn scan_dir(root: &Path, out: &mut Vec<Candidate>) {
+    if root.join(PACKAGE_MANIFEST).is_file() {
+        out.push(Candidate::Package {
+            path: root.to_path_buf(),
+        });
+        return;
+    }
     if root.join("index.html").is_file() {
         out.push(Candidate::WebFolder {
             dir: root.to_path_buf(),
@@ -112,7 +118,12 @@ fn scan_dir(root: &Path, out: &mut Vec<Candidate>) {
             continue;
         }
         if entry.file_type().is_dir() {
-            if entry.depth() > 0 && entry.path().join("index.html").is_file() {
+            if entry.depth() > 0 && entry.path().join(PACKAGE_MANIFEST).is_file() {
+                out.push(Candidate::Package {
+                    path: entry.path().to_path_buf(),
+                });
+                walker.skip_current_dir();
+            } else if entry.depth() > 0 && entry.path().join("index.html").is_file() {
                 out.push(Candidate::WebFolder {
                     dir: entry.path().to_path_buf(),
                 });
