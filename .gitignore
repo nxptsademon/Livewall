@@ -1,0 +1,23 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node
+node_modules/
+dist/
+*.local
+
+# Tauri
+src-tauri/gen/schemas
+src-tauri/binaries/*.exe
+
+# Packaging output
+/release
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
