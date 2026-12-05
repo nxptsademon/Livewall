@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "title": "Aurora",
+  "kind": "shader",
+  "entry": "aurora.hlsl",
+  "category": "Built-in",
+  "description": "Northern lights drifting over a starry mountain ridge. Procedural HLSL shader.",
+  "author": "LiveWall",
+  "tags": ["shader", "night", "nature"]
+}

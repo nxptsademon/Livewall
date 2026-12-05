@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "title": "Silk",
+  "kind": "shader",
+  "entry": "silk.hlsl",
+  "category": "Built-in",
+  "description": "Slowly folding silk in deep blue, violet and rose. Procedural HLSL shader.",
+  "author": "LiveWall",
+  "tags": ["shader", "abstract", "gradient"]
+}

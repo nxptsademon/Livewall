@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "title": "Minimal Clock",
+  "kind": "web",
+  "entry": "index.html",
+  "category": "Built-in",
+  "description": "A large clock and date over softly drifting colour. HTML wallpaper that updates once per minute.",
+  "author": "LiveWall",
+  "tags": ["html", "clock", "minimal"]
+}
