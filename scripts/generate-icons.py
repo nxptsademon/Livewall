@@ -13,7 +13,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "src-tauri" / "icons"
-PUBLIC = ROOT / "public"
+ASSETS = ROOT / "src" / "assets"
 MASTER = 1024
 
 
@@ -64,7 +64,7 @@ def master():
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    PUBLIC.mkdir(parents=True, exist_ok=True)
+    ASSETS.mkdir(parents=True, exist_ok=True)
     icon = master()
     resize = lambda n: icon.resize((n, n), Image.LANCZOS)
     resize(32).save(OUT / "32x32.png")
@@ -72,7 +72,7 @@ def main():
     resize(256).save(OUT / "128x128@2x.png")
     resize(512).save(OUT / "icon.png")
     icon.save(OUT / "icon.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    resize(64).save(PUBLIC / "logo.png")
+    resize(64).save(ASSETS / "logo.png")
     print("icons written to", OUT)
 
 
