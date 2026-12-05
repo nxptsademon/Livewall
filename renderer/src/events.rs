@@ -18,6 +18,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
+use crate::attach::Trigger;
 use crate::sources::SourcePayload;
 
 /// Posted to the control window to wake the message loop.
@@ -26,6 +27,9 @@ pub const WM_APP_WAKE: u32 = WM_APP + 1;
 pub enum Signal {
     Command(Command),
     HostDisconnected,
+    /// The desktop window hierarchy may have changed (from the desktop
+    /// watcher threads).
+    Desktop(Trigger),
     /// Asynchronous result for the source with the given id.
     Source {
         id: u64,
@@ -66,6 +70,9 @@ pub type SignalReceiver = Receiver<Signal>;
 pub enum LocalEvent {
     DisplayChanged,
     ExplorerRestarted,
+    /// The system wallpaper changed. Windows 11 does this on every virtual
+    /// desktop switch when desktops have their own backgrounds.
+    WallpaperChanged,
     SurfaceDestroyed(isize),
     SurfaceExposed(isize),
     WebEnvironment(Result<ICoreWebView2Environment, String>),

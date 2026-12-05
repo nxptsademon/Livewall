@@ -99,7 +99,7 @@ mirror or span layout the shared wallpaper.
 The backend starts the renderer like this:
 
 ```
-livewall-renderer.exe --log-dir <dir> --webview-data <dir> --gpu auto|high_performance|power_saving
+livewall-renderer.exe --log-dir <dir> --webview-data <dir> --gpu auto|high-performance|power-saving
 ```
 
 Messages are single JSON objects, one per line (UTF-8, `\n`-terminated).

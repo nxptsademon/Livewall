@@ -4,9 +4,16 @@
 //!
 //! Nothing is polled. A hidden window receives power and session
 //! notifications; WinEvent hooks report foreground, minimise and move/size
-//! changes (location changes are hooked only for the foreground thread).
-//! Bursts of events are coalesced with a 150 ms timer before the window
-//! layout is evaluated.
+//! changes (location changes are hooked only for the foreground thread) and
+//! cloaking. Bursts of events are coalesced with a 150 ms timer before the
+//! window layout is evaluated.
+//!
+//! Cloaking matters for virtual desktops: switching desktops does not hide
+//! or minimise the windows of the previous desktop, it *cloaks* them, and
+//! the foreground change is reported before that happens. Without
+//! re-evaluating on `EVENT_OBJECT_CLOAKED`/`UNCLOAKED`, a maximised window
+//! left behind on the previous desktop would keep the wallpaper suspended on
+//! the new one.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -167,7 +174,10 @@ unsafe fn run(
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
         (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+        // Secure desktop (UAC, lock screen); not virtual desktops.
         (EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH),
+        // Virtual desktop switches cloak/uncloak the windows involved.
+        (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
     ] {
         SetWinEventHook(
             min,
@@ -248,9 +258,11 @@ unsafe extern "system" fn win_event(
     _thread: u32,
     _time: u32,
 ) {
-    if event == EVENT_OBJECT_LOCATIONCHANGE
-        && (id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32)
-    {
+    let window_event = matches!(
+        event,
+        EVENT_OBJECT_LOCATIONCHANGE | EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED
+    );
+    if window_event && (id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32) {
         return;
     }
     schedule();

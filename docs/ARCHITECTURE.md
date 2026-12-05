@@ -86,8 +86,55 @@ presents one source across the bounding box of all monitors.
 - **Raised desktop (Windows 11 24H2+):** wallpapers are children of
   `Progman`, placed in z-order directly below `SHELLDLL_DefView`.
 
-The renderer listens for the `TaskbarCreated` broadcast. When Explorer
-restarts, it re-attaches every surface and reports `DesktopReattached`.
+Explorer rebuilds this hierarchy more often than you might expect. Each of
+these can hide the wallpaper host, stack another window in front of ours,
+replace the host with a new window, or destroy our windows along with it:
+
+- switching virtual desktops (Windows 11 slides to each desktop's own
+  wallpaper);
+- changing the system wallpaper;
+- display changes;
+- Explorer restarts.
+
+The renderer keeps itself attached without polling.
+
+**Events** (`desktop_watch.rs`, `surface.rs`). All of these only *request* a
+check:
+
+- WinEvent hooks on Explorer's process report when `Progman`, the icon view
+  or the wallpaper host is created, destroyed, shown, hidden, re-stacked,
+  cloaked or uncloaked.
+- Registry change notifications on Explorer's `VirtualDesktops` keys fire
+  on every virtual desktop switch. Windows 11 keeps them under
+  `Explorer\VirtualDesktops`, Windows 10 under
+  `Explorer\SessionInfo\<session>\VirtualDesktops`.
+- `WM_SETTINGCHANGE` with `SPI_SETDESKWALLPAPER`.
+- The `TaskbarCreated` broadcast (Explorer restarted).
+- Display changes.
+- `WM_DESTROY` on one of our windows.
+
+**Scheduling** (`attach::Guard`):
+
+- Bursts are merged into one check 30 ms after the first event.
+- After a repair, one follow-up check runs once Explorer's transition
+  animation has finished.
+- If Explorer undoes a repair four times in a row, checks pause for 3 s.
+- If the desktop is missing (Explorer is restarting), the lookup is
+  retried with backoff.
+
+**Repair** (`attach::plan`). A check compares the real window state with
+the desired state and applies only the differences:
+
+- shows a host that Explorer hid;
+- moves live windows into a new host with `SetParent`;
+- restacks them below the icons;
+- recreates only windows that were destroyed.
+
+A moved window keeps its swap chain, its video keeps playing and its web
+page stays loaded, so the move is not visible. When nothing is wrong, a
+check changes nothing, and it does not even message Explorer.
+`DesktopReattached` is reported whenever the host changed.
+
 Monitor changes (`WM_DISPLAYCHANGE`, DPI and work-area changes) are
 coalesced, re-enumerated and reported as `Monitors`.
 
@@ -134,8 +181,13 @@ The watcher is entirely event-driven:
 - A hidden message window receives `WM_POWERBROADCAST` (AC/DC, battery
   saver, battery percentage, display on/off) and `WM_WTSSESSION_CHANGE`
   (lock, remote session).
-- WinEvent hooks report foreground changes, minimise and restore, and
-  move/size. Location changes are hooked only for the foreground thread.
+- WinEvent hooks report foreground changes, minimise and restore,
+  move/size, and cloaking. Location changes are hooked only for the
+  foreground thread.
+- Cloaking events are what make virtual desktops work. A desktop switch
+  doesn't hide or minimise the previous desktop's windows; it *cloaks*
+  them, after the foreground change has already been reported. Cloaked
+  windows never count as covering a monitor.
 - Bursts of events are coalesced with a 150 ms timer before the window
   layout is evaluated.
 

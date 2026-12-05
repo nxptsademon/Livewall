@@ -19,13 +19,17 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, HBRUSH, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, IsWindow, RegisterClassExW,
-    RegisterWindowMessageW, SetWindowLongPtrW, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA,
-    HCURSOR, HICON, MA_NOACTIVATE, SW_SHOWNA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetParent, GetWindowLongPtrW,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, RegisterClassExW, RegisterWindowMessageW,
+    SetWindowLongPtrW, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HCURSOR, HICON,
+    MA_NOACTIVATE, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, SW_SHOWNA, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
+use windows::Win32::System::Threading::GetCurrentThreadId;
+
+use crate::attach::{SurfaceView, WindowId};
 use crate::desktop::DesktopHost;
 use crate::events::{push_local, LocalEvent};
 use crate::gpu::Gpu;
@@ -107,9 +111,11 @@ unsafe extern "system" fn control_proc(
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {
-            // SPI_SETWORKAREA (0x2F) fires when the taskbar or a monitor moves.
-            if wparam.0 == 0x2F {
+            // SPI_SETWORKAREA fires when the taskbar or a monitor moves.
+            if wparam.0 == SPI_SETWORKAREA.0 as usize {
                 push_local(LocalEvent::DisplayChanged);
+            } else if wparam.0 == SPI_SETDESKWALLPAPER.0 as usize {
+                push_local(LocalEvent::WallpaperChanged);
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
@@ -160,6 +166,9 @@ pub struct Surface {
     swap: Option<SwapTarget>,
     /// Content must be drawn again before the next present.
     pub dirty: bool,
+    /// The window was destroyed by someone else (Explorer destroying the
+    /// parent). The handle must not be used again: Windows may reuse it.
+    destroyed: bool,
 }
 
 impl Surface {
@@ -196,6 +205,7 @@ impl Surface {
             rect,
             swap: None,
             dirty: true,
+            destroyed: false,
         };
         host.attach(hwnd, rect, visible)?;
         if let Some(gpu) = gpu {
@@ -314,6 +324,9 @@ impl Surface {
     }
 
     pub fn show(&mut self) {
+        if self.destroyed {
+            return;
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNA);
         }
@@ -323,13 +336,48 @@ impl Surface {
     pub fn raw_hwnd(&self) -> isize {
         self.hwnd.0 as isize
     }
+
+    /// Called when the window received `WM_DESTROY` without us asking.
+    pub fn mark_destroyed(&mut self) {
+        self.destroyed = true;
+        self.swap = None;
+    }
+
+    pub fn is_alive(&self) -> bool {
+        !self.destroyed && owns_window(self.hwnd)
+    }
+
+    /// Current state of the window for [`crate::attach::plan`].
+    pub fn view(&self) -> SurfaceView {
+        let alive = self.is_alive();
+        unsafe {
+            SurfaceView {
+                id: self.hwnd.0 as WindowId,
+                alive,
+                parent: if alive {
+                    GetParent(self.hwnd).map_or(0, |p| p.0 as WindowId)
+                } else {
+                    0
+                },
+                visible: alive && IsWindowVisible(self.hwnd).as_bool(),
+            }
+        }
+    }
+}
+
+/// The handle still names a window created by this (the UI) thread.
+fn owns_window(hwnd: HWND) -> bool {
+    unsafe {
+        IsWindow(Some(hwnd)).as_bool()
+            && GetWindowThreadProcessId(hwnd, None) == GetCurrentThreadId()
+    }
 }
 
 impl Drop for Surface {
     fn drop(&mut self) {
         self.swap = None;
         unsafe {
-            if IsWindow(Some(self.hwnd)).as_bool() {
+            if !self.destroyed && owns_window(self.hwnd) {
                 SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, CLOSING_MARK);
                 let _ = DestroyWindow(self.hwnd);
             }

@@ -26,7 +26,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_QUIT,
 };
 
+use crate::attach::{self, Guard, Outcome, Repair, SlotView, Snapshot, Trigger};
 use crate::desktop::{self, DesktopHost};
+use crate::desktop_watch::DesktopWatch;
 use crate::events::{pop_local, LocalEvent, Signal, SignalReceiver, SignalSender};
 use crate::gpu::{Gpu, RenderTexture, TextureRef};
 use crate::scene::{self, SlotPlan};
@@ -42,9 +44,6 @@ use crate::{ipc, monitors, Options};
 
 /// Display changes arrive in bursts; wait for them to settle.
 const DISPLAY_SETTLE: Duration = Duration::from_millis(400);
-/// Give Explorer time to rebuild the desktop after a restart.
-const REATTACH_DELAY: Duration = Duration::from_millis(1200);
-const REATTACH_ATTEMPTS: u32 = 15;
 /// Longest time an old wallpaper stays on screen waiting for its successor.
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -147,7 +146,9 @@ struct App {
     next_id: u64,
     web_env: WebEnvironment,
     display_refresh_at: Option<Instant>,
-    reattach_at: Option<(Instant, u32)>,
+    /// Schedules desktop attachment checks.
+    guard: Guard,
+    watch: DesktopWatch,
     last_status: Vec<SourceStatus>,
     exit: bool,
 }
@@ -156,13 +157,12 @@ impl App {
     fn new(options: Options, sender: SignalSender) -> Result<Self, String> {
         let gpu = Gpu::new(options.gpu_preference)
             .map_err(|e| format!("Direct3D 11 is unavailable: {}", describe(&e)))?;
-        let host = match DesktopHost::locate() {
-            Ok(host) => Some(host),
-            Err(message) => {
-                tracing::warn!("{message}; will retry");
-                None
-            }
-        };
+        let host = DesktopHost::locate();
+        if host.is_none() {
+            tracing::warn!("the Explorer desktop window was not found; will retry");
+        }
+        let watch = DesktopWatch::start(sender.clone());
+        watch.follow(host.as_ref());
         let monitors = monitors::enumerate();
         ipc::send_event(&Event::Ready {
             protocol: PROTOCOL_VERSION,
@@ -185,12 +185,13 @@ impl App {
             next_id: 0,
             web_env: WebEnvironment::Idle,
             display_refresh_at: None,
-            reattach_at: None,
+            guard: Guard::default(),
+            watch,
             last_status: Vec::new(),
             exit: false,
         };
         if app.host.is_none() {
-            app.reattach_at = Some((Instant::now() + REATTACH_DELAY, 1));
+            app.guard.request(Instant::now(), Trigger::Requested);
         }
         Ok(app)
     }
@@ -285,7 +286,7 @@ impl App {
             .chain(handoff)
             .chain(reveal)
             .chain(self.display_refresh_at)
-            .chain(self.reattach_at.map(|(at, _)| at))
+            .chain(self.guard.deadline())
             .min()
     }
 
@@ -323,6 +324,10 @@ impl App {
             Signal::HostDisconnected => {
                 tracing::info!("host disconnected");
                 self.exit = true;
+            }
+            Signal::Desktop(trigger) => {
+                tracing::debug!(?trigger, "desktop change reported");
+                self.guard.request(Instant::now(), trigger);
             }
             Signal::Source { id, payload } => {
                 let Some(slot) = self
@@ -377,9 +382,7 @@ impl App {
             }
             Command::Refresh => {
                 self.display_refresh_at = Some(Instant::now());
-                if !self.host.as_ref().is_some_and(|h| h.is_alive()) {
-                    self.reattach_at = Some((Instant::now(), 1));
-                }
+                self.guard.request(Instant::now(), Trigger::Requested);
             }
             Command::Shutdown => self.exit = true,
         }
@@ -423,17 +426,28 @@ impl App {
             }
             LocalEvent::ExplorerRestarted => {
                 tracing::info!("Explorer restarted; re-attaching");
-                self.host = None;
-                self.reattach_at = Some((Instant::now() + REATTACH_DELAY, 1));
+                self.guard
+                    .request(Instant::now(), Trigger::ExplorerRestarted);
+            }
+            LocalEvent::WallpaperChanged => {
+                self.guard
+                    .request(Instant::now(), Trigger::WallpaperChanged);
             }
             LocalEvent::SurfaceDestroyed(hwnd) => {
-                let ours = self
+                let mut ours = false;
+                let slots = self
                     .slots
-                    .iter()
-                    .any(|s| s.surfaces.iter().any(|w| w.raw_hwnd() == hwnd));
-                if ours && self.reattach_at.is_none() {
-                    tracing::warn!("a wallpaper window was destroyed externally");
-                    self.reattach_at = Some((Instant::now() + REATTACH_DELAY, 1));
+                    .iter_mut()
+                    .chain(self.retiring.iter_mut().map(|(slot, _)| slot));
+                for surface in slots.flat_map(|slot| slot.surfaces.iter_mut()) {
+                    if surface.raw_hwnd() == hwnd {
+                        surface.mark_destroyed();
+                        ours = true;
+                    }
+                }
+                if ours {
+                    tracing::warn!("a wallpaper window was destroyed by Explorer");
+                    self.guard.request(Instant::now(), Trigger::SurfaceLost);
                 }
             }
             LocalEvent::SurfaceExposed(hwnd) => {
@@ -497,12 +511,11 @@ impl App {
         if self.display_refresh_at.is_some_and(|at| now >= at) {
             self.display_refresh_at = None;
             self.refresh_monitors();
+            // Explorer may rebuild the wallpaper host for the new layout.
+            self.guard.request(now, Trigger::DisplayChanged);
         }
-        if let Some((at, attempt)) = self.reattach_at {
-            if now >= at {
-                self.reattach_at = None;
-                self.reattach(attempt);
-            }
+        if self.guard.take_due(now) {
+            self.verify_desktop(now);
         }
         // Old wallpapers that waited too long for their successor.
         self.retiring.retain(|(_, deadline)| now < *deadline);
@@ -787,33 +800,93 @@ impl App {
         self.apply_scene();
     }
 
-    fn reattach(&mut self, attempt: u32) {
-        match DesktopHost::locate() {
-            Ok(host) => {
-                self.host = Some(host);
-                self.monitors = monitors::enumerate();
-                ipc::send_event(&Event::Monitors {
-                    monitors: self.monitors.clone(),
+    /// Checks that every wallpaper window is attached to the current
+    /// desktop host, visible and correctly stacked, and repairs only what is
+    /// wrong. Live windows are moved rather than recreated, so video keeps
+    /// playing and nothing flickers.
+    fn verify_desktop(&mut self, now: Instant) {
+        let Some(host) = DesktopHost::locate() else {
+            if self.guard.finish(now, Outcome::HostMissing) {
+                ipc::send_event(&Event::Error {
+                    message:
+                        "cannot attach to the desktop: the Explorer desktop window was not found"
+                            .into(),
                 });
-                self.retiring.clear();
-                for index in 0..self.slots.len() {
+            }
+            return;
+        };
+        let snapshot = Snapshot {
+            current: self.host.map(|h| h.parent_id()),
+            host: host.view(),
+            slots: self
+                .slots
+                .iter()
+                .map(|slot| SlotView {
+                    expected: slot.rects.len(),
+                    revealed: slot.revealed,
+                    surfaces: slot.surfaces.iter().map(Surface::view).collect(),
+                })
+                .collect(),
+            siblings: host.children(),
+        };
+        let repairs = attach::plan(&snapshot);
+        if repairs.is_empty() {
+            self.guard.finish(now, Outcome::Consistent);
+            return;
+        }
+        tracing::info!(?repairs, layout = ?host.layout, "repairing desktop attachment");
+
+        let rehost = repairs.contains(&Repair::Rehost);
+        if rehost {
+            self.host = Some(host);
+            self.watch.follow(Some(&host));
+            // Old wallpapers kept for a hand-off may sit in the old host.
+            self.retiring.clear();
+            // Explorer restarts and display changes come together.
+            self.display_refresh_at = Some(now);
+        }
+        for repair in &repairs {
+            match *repair {
+                Repair::Rehost => {}
+                Repair::ShowHost => host.show(),
+                Repair::RebuildSlot(index) => {
                     let mut slot = self.slots.remove(index);
-                    self.build_surfaces(&mut slot, true);
+                    // Created hidden; revealed with its first frame by
+                    // `on_timers`, so there is no empty window.
+                    self.build_surfaces(&mut slot, false);
                     self.slots.insert(index, slot);
                 }
-                self.apply_scene();
-                ipc::send_event(&Event::DesktopReattached);
-            }
-            Err(message) if attempt < REATTACH_ATTEMPTS => {
-                tracing::warn!(attempt, "{message}");
-                self.reattach_at = Some((Instant::now() + Duration::from_secs(2), attempt + 1));
-            }
-            Err(message) => {
-                ipc::send_event(&Event::Error {
-                    message: format!("cannot attach to the desktop: {message}"),
-                });
+                Repair::Reparent { slot, surface } => {
+                    let slot = &mut self.slots[slot];
+                    let window = &slot.surfaces[surface];
+                    if let Err(err) = host.attach(window.hwnd, slot.rects[surface], slot.revealed) {
+                        tracing::warn!("cannot move wallpaper window: {err}");
+                    }
+                }
+                Repair::Show { slot, surface } => self.slots[slot].surfaces[surface].show(),
+                Repair::Restack => {
+                    let windows = self
+                        .slots
+                        .iter()
+                        .flat_map(|slot| slot.surfaces.iter())
+                        .filter(|surface| surface.is_alive());
+                    for surface in windows {
+                        if let Err(err) = host.restack(surface.hwnd) {
+                            tracing::warn!("cannot restack wallpaper window: {err}");
+                        }
+                    }
+                }
             }
         }
+        // Present a fresh frame into moved windows, even while paused.
+        for slot in &mut self.slots {
+            slot.mark_dirty();
+        }
+        self.sync_activity();
+        if rehost {
+            ipc::send_event(&Event::DesktopReattached);
+        }
+        self.guard.finish(now, Outcome::Repaired);
     }
 
     // ---------------------------------------------------------------- frame

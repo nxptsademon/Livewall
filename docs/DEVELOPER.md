@@ -171,6 +171,20 @@ a table in `src-tauri/src/i18n.rs`.
   {"type":"set_scene","scene":{"layout":"mirror","item":{"source":{"kind":"image","location":"C:\\Users\\me\\Pictures\\a.jpg"},"settings":{},"state":"playing"}}}
   ```
 
-- When Explorer is restarted (`taskkill /f /im explorer.exe` then
-  `explorer.exe`), the log should show the desktop being re-attached and a
-  `desktop_reattached` event.
+- **Desktop attachment** has to be tested by hand on Windows. With
+  `LIVEWALL_LOG=debug,livewall_renderer=debug`, the log shows every
+  reported desktop change and every repair (`repairing desktop
+  attachment`). Check that the wallpaper stays on screen and keeps
+  playing in each of these cases:
+
+  - Switch virtual desktops with Win+Ctrl+Left/Right, with and without a
+    different background per desktop (Windows 11).
+  - Switch away from a desktop that has a maximized window. The wallpaper
+    must resume on the new desktop.
+  - Restart Explorer: `taskkill /f /im explorer.exe`, then run
+    `explorer.exe`.
+  - Unplug and reconnect a monitor, and change the display scale.
+  - Change the Windows wallpaper or run a slideshow.
+
+  The decision logic itself (`renderer/src/attach.rs`) is covered by unit
+  tests that run on any OS.

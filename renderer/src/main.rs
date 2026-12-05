@@ -7,8 +7,12 @@
 
 #[cfg(windows)]
 mod app;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod attach;
 #[cfg(windows)]
 mod desktop;
+#[cfg(windows)]
+mod desktop_watch;
 #[cfg(windows)]
 mod events;
 #[cfg_attr(not(windows), allow(dead_code))]
