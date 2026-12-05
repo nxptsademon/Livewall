@@ -1,0 +1,66 @@
+name: Build
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and lints
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Build frontend (type-checks first)
+        run: npm run build
+      - name: Build renderer sidecar
+        run: node scripts/build-renderer.mjs --debug
+      - name: Rust tests
+        run: cargo test -p livewall-protocol -p livewall-core -p livewall-renderer
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  build:
+    name: Installer and portable build
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build renderer sidecar
+        run: node scripts/build-renderer.mjs
+      - name: Build app, NSIS installer and MSI
+        run: npx tauri build
+      - name: Package portable edition
+        run: node scripts/package-portable.mjs --skip-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveWall-windows-x64
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/msi/*.msi
+            release/*.zip
+          if-no-files-found: error
