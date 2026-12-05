@@ -12,8 +12,18 @@ pub fn get_display_state(state: State<'_, AppState>) -> DisplaySnapshot {
 }
 
 #[tauri::command]
-pub async fn apply_wallpaper(app: AppHandle, id: String, monitor_id: Option<String>) -> CommandResult<()> {
-    blocking(app, move |_, state| state.controller.apply(&id, monitor_id.as_deref()).map_err(CommandError)).await
+pub async fn apply_wallpaper(
+    app: AppHandle,
+    id: String,
+    monitor_id: Option<String>,
+) -> CommandResult<()> {
+    blocking(app, move |_, state| {
+        state
+            .controller
+            .apply(&id, monitor_id.as_deref())
+            .map_err(CommandError)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -35,7 +45,11 @@ pub async fn set_layout(app: AppHandle, layout: LayoutMode) -> CommandResult<()>
 }
 
 #[tauri::command]
-pub async fn playback(app: AppHandle, action: PlaybackAction, monitor_id: Option<String>) -> CommandResult<()> {
+pub async fn playback(
+    app: AppHandle,
+    action: PlaybackAction,
+    monitor_id: Option<String>,
+) -> CommandResult<()> {
     blocking(app, move |_, state| {
         state.controller.playback(action, monitor_id.as_deref());
         Ok(())
@@ -50,7 +64,9 @@ pub async fn update_render_settings(
     settings: RenderSettings,
 ) -> CommandResult<()> {
     blocking(app, move |_, state| {
-        state.controller.update_settings(monitor_id.as_deref(), settings);
+        state
+            .controller
+            .update_settings(monitor_id.as_deref(), settings);
         Ok(())
     })
     .await
@@ -76,7 +92,10 @@ pub async fn toggle_mute(app: AppHandle) -> CommandResult<()> {
 
 #[tauri::command]
 pub async fn next_wallpaper(app: AppHandle) -> CommandResult<()> {
-    blocking(app, |_, state| state.controller.next_wallpaper().map_err(CommandError)).await
+    blocking(app, |_, state| {
+        state.controller.next_wallpaper().map_err(CommandError)
+    })
+    .await
 }
 
 #[tauri::command]

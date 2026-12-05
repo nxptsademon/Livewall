@@ -62,12 +62,17 @@ pub struct RendererHandle {
 impl RendererHandle {
     pub fn start(paths: &AppPaths, gpu: GpuPreference, sink: EventSink) -> Self {
         let inner = Arc::new(Inner {
-            control: Mutex::new(Control { gpu, ..Default::default() }),
+            control: Mutex::new(Control {
+                gpu,
+                ..Default::default()
+            }),
             wake: Condvar::new(),
             writer: Mutex::new(None),
             child: Mutex::new(None),
         });
-        let handle = Self { inner: inner.clone() };
+        let handle = Self {
+            inner: inner.clone(),
+        };
         let spawn = SpawnConfig {
             exe: renderer_path(),
             log_dir: paths.logs(),
@@ -111,7 +116,10 @@ impl RendererHandle {
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
             let exited = match self.inner.child.lock().as_mut() {
-                Some(child) => child.try_wait().map(|status| status.is_some()).unwrap_or(true),
+                Some(child) => child
+                    .try_wait()
+                    .map(|status| status.is_some())
+                    .unwrap_or(true),
                 None => true,
             };
             if exited {
@@ -136,7 +144,10 @@ struct SpawnConfig {
 }
 
 fn renderer_path() -> PathBuf {
-    let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_default();
     dir.join("livewall-renderer.exe")
 }
 
@@ -159,7 +170,11 @@ fn supervise(inner: Arc<Inner>, spawn: SpawnConfig, sink: EventSink) {
             }
             (control.generation, control.gpu)
         };
-        sink(RendererEvent::Status(if first { RendererStatus::Starting } else { RendererStatus::Restarting }));
+        sink(RendererEvent::Status(if first {
+            RendererStatus::Starting
+        } else {
+            RendererStatus::Restarting
+        }));
         first = false;
 
         let started = Instant::now();
@@ -184,12 +199,17 @@ fn supervise(inner: Arc<Inner>, spawn: SpawnConfig, sink: EventSink) {
             failures.clear();
         }
         failures.push_back(Instant::now());
-        while failures.front().is_some_and(|t| t.elapsed() > FAILURE_WINDOW) {
+        while failures
+            .front()
+            .is_some_and(|t| t.elapsed() > FAILURE_WINDOW)
+        {
             failures.pop_front();
         }
         if failures.len() >= MAX_FAILURES {
             drop(control);
-            let message = "The wallpaper renderer stopped repeatedly. Check the logs, then restart it.".to_string();
+            let message =
+                "The wallpaper renderer stopped repeatedly. Check the logs, then restart it."
+                    .to_string();
             sink(RendererEvent::Status(RendererStatus::Failed(message)));
             wait_for_restart(&inner, generation);
             failures.clear();
@@ -210,9 +230,17 @@ fn wait_for_restart(inner: &Inner, generation: u64) {
     }
 }
 
-fn run_once(inner: &Arc<Inner>, spawn: &SpawnConfig, gpu: GpuPreference, sink: &EventSink) -> Result<(), String> {
+fn run_once(
+    inner: &Arc<Inner>,
+    spawn: &SpawnConfig,
+    gpu: GpuPreference,
+    sink: &EventSink,
+) -> Result<(), String> {
     if !spawn.exe.is_file() {
-        return Err(format!("The wallpaper renderer is missing: {}", spawn.exe.display()));
+        return Err(format!(
+            "The wallpaper renderer is missing: {}",
+            spawn.exe.display()
+        ));
     }
     let mut child = Process::new(&spawn.exe)
         .arg("--log-dir")
@@ -263,8 +291,14 @@ fn run_once(inner: &Arc<Inner>, spawn: &SpawnConfig, gpu: GpuPreference, sink: &
 
 fn write_commands(mut stdin: ChildStdin, rx: std::sync::mpsc::Receiver<Command>) {
     for command in rx {
-        let Ok(line) = encode_line(&command) else { continue };
-        if stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()).is_err() {
+        let Ok(line) = encode_line(&command) else {
+            continue;
+        };
+        if stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.flush())
+            .is_err()
+        {
             break;
         }
     }

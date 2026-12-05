@@ -17,8 +17,9 @@ use livewall_core::settings::{HardwareInfo, PerformanceProfile, Settings};
 use livewall_core::wallpapers::Library;
 use livewall_core::WallpaperPatch;
 use livewall_protocol::{
-    AdapterInfo, Command, Event, LayoutMode, MonitorInfo, PerformanceConfig, PlayState, PlaybackAction,
-    RenderSettings, Scene, SourceSpec, SourceStatus, Suspension, Target, PROTOCOL_VERSION,
+    AdapterInfo, Command, Event, LayoutMode, MonitorInfo, PerformanceConfig, PlayState,
+    PlaybackAction, RenderSettings, Scene, SourceSpec, SourceStatus, Suspension, Target,
+    PROTOCOL_VERSION,
 };
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use serde::Serialize;
@@ -94,10 +95,16 @@ impl Controller {
     ) -> Arc<Self> {
         let (restore, games) = {
             let settings = settings.read();
-            (settings.startup.restore_wallpaper, settings.auto_pause.game_executables.clone())
+            (
+                settings.startup.restore_wallpaper,
+                settings.auto_pause.game_executables.clone(),
+            )
         };
         let mut display = if restore {
-            db.get_value::<DisplayState>(DISPLAY_KEY).ok().flatten().unwrap_or_default()
+            db.get_value::<DisplayState>(DISPLAY_KEY)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
         } else {
             DisplayState::default()
         };
@@ -233,7 +240,8 @@ impl Controller {
 
     fn recompute(&self, inner: &mut Inner) {
         let settings = self.settings.read();
-        inner.decision = autopause::decide(&settings.auto_pause, &inner.conditions, &inner.monitors);
+        inner.decision =
+            autopause::decide(&settings.auto_pause, &inner.conditions, &inner.monitors);
     }
 
     // ---------------------------------------------------------------- sync
@@ -252,7 +260,9 @@ impl Controller {
             }
             let suspension = inner.decision.suspension.clone();
             if inner.sent_suspension.as_ref() != Some(&suspension) {
-                self.send(Command::Suspend { suspension: suspension.clone() });
+                self.send(Command::Suspend {
+                    suspension: suspension.clone(),
+                });
                 inner.sent_suspension = Some(suspension);
             }
             let scene = inner.display.build_scene(
@@ -261,7 +271,9 @@ impl Controller {
                 inner.decision.pause_all,
             );
             if inner.sent_scene.as_ref() != Some(&scene) {
-                self.send(Command::SetScene { scene: scene.clone() });
+                self.send(Command::SetScene {
+                    scene: scene.clone(),
+                });
                 inner.sent_scene = Some(scene);
             }
         }
@@ -271,7 +283,10 @@ impl Controller {
     fn resolve(&self, id: &str) -> Option<SourceSpec> {
         let thumbs = self.library.paths().thumbnails();
         let wallpaper = self.library.db().get_wallpaper(id, &thumbs).ok()?;
-        Some(SourceSpec { kind: wallpaper.kind, location: wallpaper.location })
+        Some(SourceSpec {
+            kind: wallpaper.kind,
+            location: wallpaper.location,
+        })
     }
 
     fn performance(&self, inner: &Inner) -> (PerformanceProfile, PerformanceConfig) {
@@ -289,9 +304,17 @@ impl Controller {
         let assignments: BTreeMap<String, AssignmentState> = inner
             .monitors
             .iter()
-            .filter_map(|m| inner.display.effective(&m.id).map(|a| (m.id.clone(), a.clone())))
+            .filter_map(|m| {
+                inner
+                    .display
+                    .effective(&m.id)
+                    .map(|a| (m.id.clone(), a.clone()))
+            })
             .collect();
-        let muted = assignments.values().chain(inner.display.shared.iter()).all(|a| a.settings.playback.muted);
+        let muted = assignments
+            .values()
+            .chain(inner.display.shared.iter())
+            .all(|a| a.settings.playback.muted);
         DisplaySnapshot {
             layout: inner.display.layout,
             shared: inner.display.shared.clone(),
@@ -323,10 +346,16 @@ impl Controller {
     /// Shows a wallpaper on one monitor, or on all of them.
     pub fn apply(&self, wallpaper_id: &str, monitor: Option<&str>) -> Result<(), String> {
         let thumbs = self.library.paths().thumbnails();
-        let wallpaper = self.library.db().get_wallpaper(wallpaper_id, &thumbs).map_err(|e| e.to_string())?;
+        let wallpaper = self
+            .library
+            .db()
+            .get_wallpaper(wallpaper_id, &thumbs)
+            .map_err(|e| e.to_string())?;
         self.library.touch(wallpaper_id);
         let mut inner = self.inner.lock();
-        inner.display.apply(monitor, wallpaper_id, wallpaper.settings);
+        inner
+            .display
+            .apply(monitor, wallpaper_id, wallpaper.settings);
         self.sync(&mut inner, true);
         drop(inner);
         crate::tray::rebuild(&self.app);
@@ -336,11 +365,17 @@ impl Controller {
     pub fn clear(&self, monitor: Option<&str>) {
         let mut inner = self.inner.lock();
         let shows_shared = monitor.is_some_and(|m| !inner.display.monitors.contains_key(m));
-        if let (Some(monitor), LayoutMode::PerMonitor, true) = (monitor, inner.display.layout, shows_shared) {
+        if let (Some(monitor), LayoutMode::PerMonitor, true) =
+            (monitor, inner.display.layout, shows_shared)
+        {
             // The monitor showed the shared wallpaper: give the others their
             // own copies so they keep showing it.
-            let others: Vec<String> =
-                inner.monitors.iter().map(|m| m.id.clone()).filter(|id| id != monitor).collect();
+            let others: Vec<String> = inner
+                .monitors
+                .iter()
+                .map(|m| m.id.clone())
+                .filter(|id| id != monitor)
+                .collect();
             for id in &others {
                 inner.display.targets_mut(Some(id));
             }
@@ -407,7 +442,11 @@ impl Controller {
 
     pub fn toggle_mute(&self) {
         let mut inner = self.inner.lock();
-        let mute = inner.display.targets_mut(None).iter().any(|a| !a.settings.playback.muted);
+        let mute = inner
+            .display
+            .targets_mut(None)
+            .iter()
+            .any(|a| !a.settings.playback.muted);
         let mut changed = BTreeMap::new();
         for assignment in inner.display.targets_mut(None) {
             assignment.settings.playback.muted = mute;
@@ -422,20 +461,30 @@ impl Controller {
     /// Advances every monitor to the next wallpaper in the library.
     pub fn next_wallpaper(&self) -> Result<(), String> {
         let thumbs = self.library.paths().thumbnails();
-        let mut list = self.library.db().list_wallpapers(&thumbs).map_err(|e| e.to_string())?;
+        let mut list = self
+            .library
+            .db()
+            .list_wallpapers(&thumbs)
+            .map_err(|e| e.to_string())?;
         if list.is_empty() {
             return Ok(());
         }
-        list.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        list.sort_by_cached_key(|w| w.title.to_lowercase());
         let current = {
             let inner = self.inner.lock();
-            let primary = inner.monitors.iter().find(|m| m.primary).or(inner.monitors.first());
+            let primary = inner
+                .monitors
+                .iter()
+                .find(|m| m.primary)
+                .or(inner.monitors.first());
             primary
                 .and_then(|m| inner.display.effective(&m.id))
                 .or(inner.display.shared.as_ref())
                 .map(|a| a.wallpaper_id.clone())
         };
-        let index = current.and_then(|id| list.iter().position(|w| w.id == id)).map_or(0, |i| (i + 1) % list.len());
+        let index = current
+            .and_then(|id| list.iter().position(|w| w.id == id))
+            .map_or(0, |i| (i + 1) % list.len());
         self.apply(&list[index].id, None)
     }
 
@@ -503,7 +552,11 @@ impl Controller {
             )
         };
         let strings = i18n::strings(&settings.appearance.language);
-        let started: Vec<&PauseReason> = after.iter().filter(policy).filter(|r| !before.contains(r)).collect();
+        let started: Vec<&PauseReason> = after
+            .iter()
+            .filter(policy)
+            .filter(|r| !before.contains(r))
+            .collect();
         let was = before.iter().any(|r| policy(&r));
         let is = after.iter().any(|r| policy(&r));
         if let Some(reason) = started.first() {
@@ -563,7 +616,10 @@ fn run_saver(db: Arc<Database>, rx: Receiver<Persist>) {
             }
         }
         for (id, settings) in wallpapers {
-            let patch = WallpaperPatch { settings: Some(settings), ..Default::default() };
+            let patch = WallpaperPatch {
+                settings: Some(settings),
+                ..Default::default()
+            };
             if let Err(err) = db.update_wallpaper(&id, &patch) {
                 tracing::debug!(%id, "cannot save wallpaper settings: {err}");
             }

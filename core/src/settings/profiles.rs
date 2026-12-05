@@ -107,8 +107,10 @@ mod tests {
 
     #[test]
     fn resolve_uses_custom_and_gpu_preference() {
-        let mut settings = super::super::PerformanceSettings::default();
-        settings.profile = PerformanceProfile::Custom;
+        let mut settings = super::super::PerformanceSettings {
+            profile: PerformanceProfile::Custom,
+            ..Default::default()
+        };
         settings.custom.fps_limit = 1000;
         settings.gpu_preference = livewall_protocol::GpuPreference::PowerSaving;
         let (profile, config) = settings.resolve(&hw(8192, false));

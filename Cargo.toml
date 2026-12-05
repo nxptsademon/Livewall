@@ -6,7 +6,7 @@ default-members = ["protocol", "core", "renderer", "src-tauri"]
 [workspace.package]
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.92"
 license = "MIT"
 authors = ["LiveWall contributors"]
 repository = "https://github.com/nxptsademon/Livewall"
@@ -24,8 +24,11 @@ parking_lot = "0.12"
 windows = "0.62"
 windows-core = "0.62"
 
+# Size-optimised release: the heavy lifting happens on the GPU (Direct3D 11,
+# Media Foundation, WebView2), so smaller code costs nothing measurable and
+# loads faster. Unwinding is kept so a panicking task cannot take the app down.
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"

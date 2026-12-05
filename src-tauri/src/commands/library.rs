@@ -59,7 +59,10 @@ pub async fn list_wallpapers(app: AppHandle) -> CommandResult<Vec<Wallpaper>> {
 
 #[tauri::command]
 pub async fn get_wallpaper(app: AppHandle, id: String) -> CommandResult<Wallpaper> {
-    blocking(app, move |_, state| Ok(state.db.get_wallpaper(&id, &state.paths.thumbnails())?)).await
+    blocking(app, move |_, state| {
+        Ok(state.db.get_wallpaper(&id, &state.paths.thumbnails())?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -95,9 +98,16 @@ pub async fn import_paths(app: AppHandle, paths: Vec<String>) -> CommandResult<I
         if !report.imported.is_empty() {
             library_changed(app);
         }
-        if settings.notifications.enabled && settings.notifications.imports && report.imported.len() + report.failures.len() > 1 {
+        if settings.notifications.enabled
+            && settings.notifications.imports
+            && report.imported.len() + report.failures.len() > 1
+        {
             let strings = crate::i18n::strings(&settings.appearance.language);
-            crate::notify(app, strings.import_title, &strings.import_summary(report.imported.len(), report.failures.len()));
+            crate::notify(
+                app,
+                strings.import_title,
+                &strings.import_summary(report.imported.len(), report.failures.len()),
+            );
         }
         Ok(report)
     })
@@ -113,11 +123,17 @@ pub fn cancel_import(state: State<'_, AppState>) {
 pub async fn add_url(app: AppHandle, url: String, title: Option<String>) -> CommandResult<String> {
     let parsed = url.trim().to_string();
     if !(parsed.starts_with("https://") || parsed.starts_with("http://")) {
-        return Err(CommandError("Enter an address that starts with https:// or http://".into()));
+        return Err(CommandError(
+            "Enter an address that starts with https:// or http://".into(),
+        ));
     }
     blocking(app, move |app, state| {
         let settings = state.settings.read().clone();
-        let id = state.library.add_url(&parsed, title.as_deref().filter(|t| !t.trim().is_empty()), &settings)?;
+        let id = state.library.add_url(
+            &parsed,
+            title.as_deref().filter(|t| !t.trim().is_empty()),
+            &settings,
+        )?;
         library_changed(app);
         Ok(id)
     })
@@ -125,7 +141,11 @@ pub async fn add_url(app: AppHandle, url: String, title: Option<String>) -> Comm
 }
 
 #[tauri::command]
-pub async fn update_wallpaper(app: AppHandle, id: String, patch: WallpaperPatch) -> CommandResult<Wallpaper> {
+pub async fn update_wallpaper(
+    app: AppHandle,
+    id: String,
+    patch: WallpaperPatch,
+) -> CommandResult<Wallpaper> {
     blocking(app, move |app, state| {
         state.db.update_wallpaper(&id, &patch)?;
         let wallpaper = state.db.get_wallpaper(&id, &state.paths.thumbnails())?;
@@ -166,8 +186,15 @@ pub async fn duplicate_wallpaper(app: AppHandle, id: String) -> CommandResult<St
 }
 
 #[tauri::command]
-pub async fn export_wallpaper(app: AppHandle, id: String, destination: String) -> CommandResult<()> {
-    blocking(app, move |_, state| Ok(state.library.export(&id, Path::new(&destination))?)).await
+pub async fn export_wallpaper(
+    app: AppHandle,
+    id: String,
+    destination: String,
+) -> CommandResult<()> {
+    blocking(app, move |_, state| {
+        Ok(state.library.export(&id, Path::new(&destination))?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -175,7 +202,9 @@ pub async fn regenerate_thumbnail(app: AppHandle, id: String) -> CommandResult<W
     blocking(app, move |app, state| {
         let wallpaper = state.db.get_wallpaper(&id, &state.paths.thumbnails())?;
         let width = state.settings.read().cache.thumbnail_width;
-        state.library.generate_thumbnail(&id, wallpaper.kind, &wallpaper.location, width)?;
+        state
+            .library
+            .generate_thumbnail(&id, wallpaper.kind, &wallpaper.location, width)?;
         let _ = state.library.refresh_metadata(&id);
         let wallpaper = state.db.get_wallpaper(&id, &state.paths.thumbnails())?;
         let _ = app.emit("library-changed", ());
@@ -189,9 +218,14 @@ pub async fn reveal_wallpaper(app: AppHandle, id: String) -> CommandResult<()> {
     blocking(app, move |app, state| {
         let wallpaper = state.db.get_wallpaper(&id, &state.paths.thumbnails())?;
         if wallpaper.kind == WallpaperKind::Url {
-            return app.opener().open_url(&wallpaper.location, None::<&str>).map_err(|e| CommandError(e.to_string()));
+            return app
+                .opener()
+                .open_url(&wallpaper.location, None::<&str>)
+                .map_err(|e| CommandError(e.to_string()));
         }
-        app.opener().reveal_item_in_dir(&wallpaper.location).map_err(|e| CommandError(e.to_string()))
+        app.opener()
+            .reveal_item_in_dir(&wallpaper.location)
+            .map_err(|e| CommandError(e.to_string()))
     })
     .await
 }

@@ -11,7 +11,9 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-use windows::Win32::System::Variant::{VT_BOOL, VT_I2, VT_I4, VT_I8, VT_UI1, VT_UI2, VT_UI4, VT_UI8};
+use windows::Win32::System::Variant::{
+    VT_BOOL, VT_I2, VT_I4, VT_I8, VT_UI1, VT_UI2, VT_UI4, VT_UI8,
+};
 
 use super::{describe, Wide};
 use crate::thumbnails;
@@ -22,7 +24,9 @@ const ALL_STREAMS: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
 
 fn mf_started() -> bool {
     static STARTED: OnceLock<bool> = OnceLock::new();
-    *STARTED.get_or_init(|| unsafe { MFStartup((MF_SDK_VERSION << 16) | MF_API_VERSION, MFSTARTUP_LITE).is_ok() })
+    *STARTED.get_or_init(|| unsafe {
+        MFStartup((MF_SDK_VERSION << 16) | MF_API_VERSION, MFSTARTUP_LITE).is_ok()
+    })
 }
 
 /// COM apartment for the current (worker) thread.
@@ -56,35 +60,57 @@ impl MediaInspector for WindowsInspector {
             WallpaperKind::Image => probe_image(path),
             WallpaperKind::Gif => probe_gif(path),
             WallpaperKind::Web => Ok(probe_html(path)),
-            WallpaperKind::Shader => Ok(MediaInfo { codec: Some("HLSL".into()), ..Default::default() }),
+            WallpaperKind::Shader => Ok(MediaInfo {
+                codec: Some("HLSL".into()),
+                ..Default::default()
+            }),
             WallpaperKind::Url => Ok(MediaInfo::default()),
         }
     }
 
-    fn thumbnail(&self, path: &Path, kind: WallpaperKind, output: &Path, max_width: u32) -> Result<()> {
+    fn thumbnail(
+        &self,
+        path: &Path,
+        kind: WallpaperKind,
+        output: &Path,
+        max_width: u32,
+    ) -> Result<()> {
         let _com = Apartment::enter();
         match kind {
             WallpaperKind::Video => video_thumbnail(path, output, max_width),
-            WallpaperKind::Image | WallpaperKind::Gif => thumbnails::from_image(path, output, max_width),
-            other => Err(Error::Media(format!("no thumbnail renderer for {} wallpapers", other.as_str()))),
+            WallpaperKind::Image | WallpaperKind::Gif => {
+                thumbnails::from_image(path, output, max_width)
+            }
+            other => Err(Error::Media(format!(
+                "no thumbnail renderer for {} wallpapers",
+                other.as_str()
+            ))),
         }
     }
 }
 
 fn open_reader(path: &Path, video_processing: bool) -> Result<IMFSourceReader> {
     if !mf_started() {
-        return Err(Error::Media("Media Foundation is not available on this system".into()));
+        return Err(Error::Media(
+            "Media Foundation is not available on this system".into(),
+        ));
     }
     unsafe {
         let mut attributes: Option<IMFAttributes> = None;
         MFCreateAttributes(&mut attributes, 2).map_err(|e| err("attributes", e))?;
         let attributes = attributes.ok_or_else(|| Error::Media("no attributes".into()))?;
         if video_processing {
-            attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1).map_err(|e| err("attributes", e))?;
+            attributes
+                .SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)
+                .map_err(|e| err("attributes", e))?;
         }
         let url = Wide::path(path);
-        MFCreateSourceReaderFromURL(url.pcwstr(), &attributes)
-            .map_err(|e| err("the video cannot be opened (unsupported format or missing codec)", e))
+        MFCreateSourceReaderFromURL(url.pcwstr(), &attributes).map_err(|e| {
+            err(
+                "the video cannot be opened (unsupported format or missing codec)",
+                e,
+            )
+        })
     }
 }
 
@@ -94,7 +120,9 @@ fn unpack(value: u64) -> (u32, u32) {
 
 fn duration_100ns(reader: &IMFSourceReader) -> Option<u64> {
     unsafe {
-        let mut value = reader.GetPresentationAttribute(MEDIA_SOURCE, &MF_PD_DURATION).ok()?;
+        let mut value = reader
+            .GetPresentationAttribute(MEDIA_SOURCE, &MF_PD_DURATION)
+            .ok()?;
         let result = read_propvariant(&value);
         let _ = PropVariantClear(&mut value);
         result
@@ -104,12 +132,25 @@ fn duration_100ns(reader: &IMFSourceReader) -> Option<u64> {
 fn probe_video(path: &Path) -> Result<MediaInfo> {
     let reader = open_reader(path, false)?;
     unsafe {
-        let native = reader.GetNativeMediaType(FIRST_VIDEO_STREAM, 0).map_err(|e| err("no video stream", e))?;
-        let (width, height) = native.GetUINT64(&MF_MT_FRAME_SIZE).map(unpack).unwrap_or((0, 0));
-        let fps = native.GetUINT64(&MF_MT_FRAME_RATE).ok().map(unpack).and_then(|(num, den)| {
-            (den > 0 && num > 0).then(|| ((num as f64 / den as f64) * 100.0).round() as f32 / 100.0)
-        });
-        let codec = native.GetGUID(&MF_MT_SUBTYPE).ok().map(|guid| codec_name(guid.data1));
+        let native = reader
+            .GetNativeMediaType(FIRST_VIDEO_STREAM, 0)
+            .map_err(|e| err("no video stream", e))?;
+        let (width, height) = native
+            .GetUINT64(&MF_MT_FRAME_SIZE)
+            .map(unpack)
+            .unwrap_or((0, 0));
+        let fps = native
+            .GetUINT64(&MF_MT_FRAME_RATE)
+            .ok()
+            .map(unpack)
+            .and_then(|(num, den)| {
+                (den > 0 && num > 0)
+                    .then(|| ((num as f64 / den as f64) * 100.0).round() as f32 / 100.0)
+            });
+        let codec = native
+            .GetGUID(&MF_MT_SUBTYPE)
+            .ok()
+            .map(|guid| codec_name(guid.data1));
         Ok(MediaInfo {
             width: (width > 0).then_some(width),
             height: (height > 0).then_some(height),
@@ -144,16 +185,30 @@ fn video_thumbnail(path: &Path, output: &Path, max_width: u32) -> Result<()> {
     let reader = open_reader(path, true)?;
     unsafe {
         let _ = reader.SetStreamSelection(ALL_STREAMS, false);
-        reader.SetStreamSelection(FIRST_VIDEO_STREAM, true).map_err(|e| err("no video stream", e))?;
+        reader
+            .SetStreamSelection(FIRST_VIDEO_STREAM, true)
+            .map_err(|e| err("no video stream", e))?;
         let output_type = MFCreateMediaType().map_err(|e| err("media type", e))?;
-        output_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| err("media type", e))?;
-        output_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(|e| err("media type", e))?;
+        output_type
+            .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+            .map_err(|e| err("media type", e))?;
+        output_type
+            .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)
+            .map_err(|e| err("media type", e))?;
         reader
             .SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &output_type)
             .map_err(|e| err("the video cannot be converted for a thumbnail", e))?;
-        let current = reader.GetCurrentMediaType(FIRST_VIDEO_STREAM).map_err(|e| err("media type", e))?;
-        let (width, height) = current.GetUINT64(&MF_MT_FRAME_SIZE).map(unpack).map_err(|e| err("frame size", e))?;
-        let stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32).unwrap_or((width * 4) as i32);
+        let current = reader
+            .GetCurrentMediaType(FIRST_VIDEO_STREAM)
+            .map_err(|e| err("media type", e))?;
+        let (width, height) = current
+            .GetUINT64(&MF_MT_FRAME_SIZE)
+            .map(unpack)
+            .map_err(|e| err("frame size", e))?;
+        let stride = current
+            .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+            .map(|s| s as i32)
+            .unwrap_or((width * 4) as i32);
 
         // Skip intros/black frames: 10 % into the video, at most 10 s.
         if let Some(duration) = duration_100ns(&reader) {
@@ -168,22 +223,37 @@ fn video_thumbnail(path: &Path, output: &Path, max_width: u32) -> Result<()> {
             let mut flags = 0u32;
             let mut sample: Option<IMFSample> = None;
             reader
-                .ReadSample(FIRST_VIDEO_STREAM, 0, None, Some(&mut flags), None, Some(&mut sample))
+                .ReadSample(
+                    FIRST_VIDEO_STREAM,
+                    0,
+                    None,
+                    Some(&mut flags),
+                    None,
+                    Some(&mut sample),
+                )
                 .map_err(|e| err("cannot decode a frame", e))?;
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 break;
             }
             let Some(sample) = sample else { continue };
-            let buffer = sample.ConvertToContiguousBuffer().map_err(|e| err("frame buffer", e))?;
+            let buffer = sample
+                .ConvertToContiguousBuffer()
+                .map_err(|e| err("frame buffer", e))?;
             let mut data = std::ptr::null_mut();
             let mut length = 0u32;
-            buffer.Lock(&mut data, None, Some(&mut length)).map_err(|e| err("frame buffer", e))?;
+            buffer
+                .Lock(&mut data, None, Some(&mut length))
+                .map_err(|e| err("frame buffer", e))?;
             let row = (width * 4) as usize;
             let mut pixels = vec![0u8; row * height as usize];
             let src = std::slice::from_raw_parts(data, length as usize);
             for y in 0..height as usize {
                 // A negative stride means the image is stored bottom-up.
-                let src_row = if stride < 0 { height as usize - 1 - y } else { y };
+                let src_row = if stride < 0 {
+                    height as usize - 1 - y
+                } else {
+                    y
+                };
                 let offset = src_row * stride.unsigned_abs() as usize;
                 if offset + row <= src.len() {
                     pixels[y * row..(y + 1) * row].copy_from_slice(&src[offset..offset + row]);
@@ -192,7 +262,9 @@ fn video_thumbnail(path: &Path, output: &Path, max_width: u32) -> Result<()> {
             let _ = buffer.Unlock();
             return thumbnails::from_pixels(width, height, width * 4, &pixels, output, max_width);
         }
-        Err(Error::Media("the video contains no decodable frames".into()))
+        Err(Error::Media(
+            "the video contains no decodable frames".into(),
+        ))
     }
 }
 
@@ -201,14 +273,23 @@ fn open_decoder(path: &Path) -> Result<(IWICImagingFactory, IWICBitmapDecoder)> 
     let decoder = unsafe {
         let wide = Wide::path(path);
         factory
-            .CreateDecoderFromFilename(wide.pcwstr(), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
+            .CreateDecoderFromFilename(
+                wide.pcwstr(),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )
             .map_err(|e| err("the image cannot be decoded", e))?
     };
     Ok((factory, decoder))
 }
 
 fn container_name(path: &Path) -> String {
-    match path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).as_deref() {
+    match path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .as_deref()
+    {
         Some("jpg") | Some("jpeg") => "JPEG".into(),
         Some(other) => other.to_ascii_uppercase(),
         None => "Image".into(),
@@ -218,9 +299,13 @@ fn container_name(path: &Path) -> String {
 fn probe_image(path: &Path) -> Result<MediaInfo> {
     let (_factory, decoder) = open_decoder(path)?;
     unsafe {
-        let frame = decoder.GetFrame(0).map_err(|e| err("cannot read image", e))?;
+        let frame = decoder
+            .GetFrame(0)
+            .map_err(|e| err("cannot read image", e))?;
         let (mut width, mut height) = (0u32, 0u32);
-        frame.GetSize(&mut width, &mut height).map_err(|e| err("cannot read image", e))?;
+        frame
+            .GetSize(&mut width, &mut height)
+            .map_err(|e| err("cannot read image", e))?;
         let rotated = frame
             .GetMetadataQueryReader()
             .ok()
@@ -241,13 +326,23 @@ fn probe_image(path: &Path) -> Result<MediaInfo> {
 fn probe_gif(path: &Path) -> Result<MediaInfo> {
     let (_factory, decoder) = open_decoder(path)?;
     unsafe {
-        let count = decoder.GetFrameCount().map_err(|e| err("cannot read GIF", e))?;
+        let count = decoder
+            .GetFrameCount()
+            .map_err(|e| err("cannot read GIF", e))?;
         let reader = decoder.GetMetadataQueryReader().ok();
-        let mut width = reader.as_ref().and_then(|r| read_u32(r, "/logscrdesc/Width")).unwrap_or(0);
-        let mut height = reader.as_ref().and_then(|r| read_u32(r, "/logscrdesc/Height")).unwrap_or(0);
+        let mut width = reader
+            .as_ref()
+            .and_then(|r| read_u32(r, "/logscrdesc/Width"))
+            .unwrap_or(0);
+        let mut height = reader
+            .as_ref()
+            .and_then(|r| read_u32(r, "/logscrdesc/Height"))
+            .unwrap_or(0);
         if width == 0 || height == 0 {
             let frame = decoder.GetFrame(0).map_err(|e| err("cannot read GIF", e))?;
-            frame.GetSize(&mut width, &mut height).map_err(|e| err("cannot read GIF", e))?;
+            frame
+                .GetSize(&mut width, &mut height)
+                .map_err(|e| err("cannot read GIF", e))?;
         }
         let mut total_ms = 0u64;
         for index in 0..count {
@@ -259,7 +354,8 @@ fn probe_gif(path: &Path) -> Result<MediaInfo> {
                 .unwrap_or(10);
             total_ms += if delay < 2 { 100 } else { delay as u64 * 10 };
         }
-        let fps = (total_ms > 0 && count > 1).then(|| ((count as f64 * 1000.0 / total_ms as f64) * 10.0).round() as f32 / 10.0);
+        let fps = (total_ms > 0 && count > 1)
+            .then(|| ((count as f64 * 1000.0 / total_ms as f64) * 10.0).round() as f32 / 10.0);
         Ok(MediaInfo {
             width: Some(width),
             height: Some(height),
@@ -272,7 +368,10 @@ fn probe_gif(path: &Path) -> Result<MediaInfo> {
 }
 
 fn probe_html(path: &Path) -> MediaInfo {
-    let mut info = MediaInfo { codec: Some("HTML".into()), ..Default::default() };
+    let mut info = MediaInfo {
+        codec: Some("HTML".into()),
+        ..Default::default()
+    };
     if let Ok(bytes) = std::fs::read(path) {
         let text = String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]);
         info.title = extract_title(&text);
@@ -322,4 +421,3 @@ unsafe fn read_propvariant(value: &PROPVARIANT) -> Option<u64> {
         _ => None,
     }
 }
-

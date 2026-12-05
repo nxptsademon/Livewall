@@ -54,7 +54,11 @@ pub async fn delete_collection(app: AppHandle, id: String) -> CommandResult<()> 
 }
 
 #[tauri::command]
-pub async fn add_to_collection(app: AppHandle, id: String, wallpaper_ids: Vec<String>) -> CommandResult<()> {
+pub async fn add_to_collection(
+    app: AppHandle,
+    id: String,
+    wallpaper_ids: Vec<String>,
+) -> CommandResult<()> {
     blocking(app, move |app, state| {
         state.db.add_to_collection(&id, &wallpaper_ids)?;
         changed(app);
@@ -64,7 +68,11 @@ pub async fn add_to_collection(app: AppHandle, id: String, wallpaper_ids: Vec<St
 }
 
 #[tauri::command]
-pub async fn remove_from_collection(app: AppHandle, id: String, wallpaper_ids: Vec<String>) -> CommandResult<()> {
+pub async fn remove_from_collection(
+    app: AppHandle,
+    id: String,
+    wallpaper_ids: Vec<String>,
+) -> CommandResult<()> {
     blocking(app, move |app, state| {
         state.db.remove_from_collection(&id, &wallpaper_ids)?;
         changed(app);

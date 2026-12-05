@@ -20,7 +20,12 @@ impl Wide {
     }
 
     pub fn path(path: &Path) -> Self {
-        Self(path.as_os_str().encode_wide().chain(std::iter::once(0)).collect())
+        Self(
+            path.as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect(),
+        )
     }
 
     pub fn pcwstr(&self) -> PCWSTR {

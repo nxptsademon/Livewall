@@ -81,7 +81,11 @@ pub async fn get_system_info(app: AppHandle) -> CommandResult<SystemInfo> {
             data_dir: state.paths.config_dir.to_string_lossy().into_owned(),
             local_dir: state.paths.local_dir.to_string_lossy().into_owned(),
             logs_dir: state.paths.logs().to_string_lossy().into_owned(),
-            storage_dir: state.library.storage_dir(&settings).to_string_lossy().into_owned(),
+            storage_dir: state
+                .library
+                .storage_dir(&settings)
+                .to_string_lossy()
+                .into_owned(),
             recommended_profile: detect_profile(&hardware),
             hardware,
             system_language: crate::i18n::system_language(),
@@ -108,7 +112,10 @@ pub async fn clear_cache(app: AppHandle, kind: String) -> CommandResult<u64> {
                 let app = app.clone();
                 std::thread::spawn(move || {
                     let state = tauri::Manager::state::<AppState>(&app);
-                    if let Ok(count) = state.library.restore_thumbnails(width, &AtomicBool::new(false)) {
+                    if let Ok(count) = state
+                        .library
+                        .restore_thumbnails(width, &AtomicBool::new(false))
+                    {
                         if count > 0 {
                             let _ = app.emit("library-changed", ());
                         }

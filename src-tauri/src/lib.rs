@@ -40,23 +40,35 @@ pub fn run() {
     let silent = std::env::args().any(|arg| arg == "--silent");
     let paths = paths::resolve();
     if let Err(err) = paths.ensure() {
-        fatal(&format!("LiveWall cannot create its data folders.\n\n{err}"));
+        fatal(&format!(
+            "LiveWall cannot create its data folders.\n\n{err}"
+        ));
         return;
     }
     let _log_guard = logging::init(&paths.logs());
     install_panic_hook();
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), portable = paths.portable, "starting");
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        portable = paths.portable,
+        "starting"
+    );
 
     let settings = Settings::load(&paths.settings());
     let db = match Database::open(&paths.database()) {
         Ok(db) => Arc::new(db),
         Err(err) => {
             tracing::error!("cannot open the library database: {err}");
-            fatal(&format!("LiveWall cannot open its library database.\n\n{err}"));
+            fatal(&format!(
+                "LiveWall cannot open its library database.\n\n{err}"
+            ));
             return;
         }
     };
-    let library = Arc::new(Library::new(db.clone(), paths.clone(), Arc::new(WindowsInspector)));
+    let library = Arc::new(Library::new(
+        db.clone(),
+        paths.clone(),
+        Arc::new(WindowsInspector),
+    ));
     let start_hidden = silent || settings.startup.start_minimized;
     platform::autostart::sync(settings.startup.launch_with_windows);
     let settings = Arc::new(RwLock::new(settings));
@@ -67,7 +79,9 @@ pub fn run() {
     };
 
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app)
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -110,8 +124,13 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
-            let controller =
-                Controller::new(handle.clone(), db.clone(), library.clone(), settings.clone(), hardware);
+            let controller = Controller::new(
+                handle.clone(),
+                db.clone(),
+                library.clone(),
+                settings.clone(),
+                hardware,
+            );
             app.manage(AppState {
                 paths: paths.clone(),
                 db,
@@ -151,7 +170,9 @@ pub fn run() {
     app.run(|app, event| match event {
         // Closing the window keeps LiveWall in the tray. The window (and
         // its WebView) is destroyed, so the tray-only state uses no UI memory.
-        RunEvent::ExitRequested { code: None, api, .. } => {
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => {
             let keep = app
                 .try_state::<AppState>()
                 .is_some_and(|state| state.settings.read().startup.minimize_to_tray);
@@ -161,7 +182,9 @@ pub fn run() {
         }
         RunEvent::Exit => {
             if let Some(state) = app.try_state::<AppState>() {
-                state.import_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                state
+                    .import_cancel
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
                 state.controller.shutdown();
             }
             tracing::info!("exited");
@@ -187,21 +210,25 @@ pub(crate) fn show_main_window(app: &AppHandle) {
 }
 
 fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
-    let theme = match app.try_state::<AppState>().map(|s| s.settings.read().appearance.theme) {
+    let theme = match app
+        .try_state::<AppState>()
+        .map(|s| s.settings.read().appearance.theme)
+    {
         Some(Theme::Dark) => Some(tauri::Theme::Dark),
         Some(Theme::Light) => Some(tauri::Theme::Light),
         _ => None,
     };
     let mica = platform::version::is_windows_11();
-    let mut builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-        .title("LiveWall")
-        .inner_size(1200.0, 780.0)
-        .min_inner_size(880.0, 600.0)
-        .center()
-        .decorations(false)
-        .shadow(true)
-        .visible(false)
-        .theme(theme);
+    let mut builder =
+        WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+            .title("LiveWall")
+            .inner_size(1200.0, 780.0)
+            .min_inner_size(880.0, 600.0)
+            .center()
+            .decorations(false)
+            .shadow(true)
+            .visible(false)
+            .theme(theme);
     if mica {
         // Windows 11: the Mica backdrop shows through the transparent page.
         builder = builder.transparent(true).effects(WindowEffectsConfig {
@@ -224,35 +251,45 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
 /// Background housekeeping: bundled wallpapers, missing thumbnails and the
 /// cache size limit.
 pub(crate) fn spawn_maintenance(app: AppHandle, startup: bool) {
-    let spawned = std::thread::Builder::new().name("maintenance".into()).spawn(move || {
-        let Some(state) = app.try_state::<AppState>() else { return };
-        let settings = state.settings.read().clone();
-        let mut changed = false;
-        if startup {
-            if let Ok(dir) = app.path().resource_dir() {
-                match state.library.install_builtin(&dir.join("wallpapers"), &settings) {
-                    Ok(count) => changed |= count > 0,
-                    Err(err) => tracing::warn!("bundled wallpapers: {err}"),
+    let spawned = std::thread::Builder::new()
+        .name("maintenance".into())
+        .spawn(move || {
+            let Some(state) = app.try_state::<AppState>() else {
+                return;
+            };
+            let settings = state.settings.read().clone();
+            let mut changed = false;
+            if startup {
+                if let Ok(dir) = app.path().resource_dir() {
+                    match state
+                        .library
+                        .install_builtin(&dir.join("wallpapers"), &settings)
+                    {
+                        Ok(count) => changed |= count > 0,
+                        Err(err) => tracing::warn!("bundled wallpapers: {err}"),
+                    }
                 }
             }
-        }
-        let limit = u64::from(settings.cache.max_size_mb) * 1024 * 1024;
-        match cache::enforce(&state.db, &state.paths, limit) {
-            Ok(freed) if freed > 0 => tracing::info!(freed, "cache trimmed"),
-            Ok(_) => {}
-            Err(err) => tracing::warn!("cache cleanup: {err}"),
-        }
-        if startup {
-            match state.library.restore_thumbnails(settings.cache.thumbnail_width, &state.import_cancel) {
-                Ok(count) => changed |= count > 0,
-                Err(err) => tracing::warn!("thumbnails: {err}"),
+            let limit = u64::from(settings.cache.max_size_mb) * 1024 * 1024;
+            match cache::enforce(&state.db, &state.paths, limit) {
+                Ok(freed) if freed > 0 => tracing::info!(freed, "cache trimmed"),
+                Ok(_) => {}
+                Err(err) => tracing::warn!("cache cleanup: {err}"),
             }
-        }
-        if changed {
-            let _ = app.emit("library-changed", ());
-            tray::rebuild(&app);
-        }
-    });
+            if startup {
+                match state
+                    .library
+                    .restore_thumbnails(settings.cache.thumbnail_width, &state.import_cancel)
+                {
+                    Ok(count) => changed |= count > 0,
+                    Err(err) => tracing::warn!("thumbnails: {err}"),
+                }
+            }
+            if changed {
+                let _ = app.emit("library-changed", ());
+                tray::rebuild(&app);
+            }
+        });
     if let Err(err) = spawned {
         tracing::warn!("cannot start maintenance: {err}");
     }

@@ -36,7 +36,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 crate::show_main_window(tray.app_handle());
             }
         });
@@ -52,7 +57,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 pub fn rebuild(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(state) = app.try_state::<AppState>() else { return };
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
         let language = state.settings.read().appearance.language.clone();
         let thumbs = state.paths.thumbnails();
         let mut recent: Vec<(String, String)> = state
@@ -68,7 +75,13 @@ pub fn rebuild(app: &AppHandle) {
         let snapshot = state.controller.snapshot();
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if let Err(err) = build_menu(&handle, &language, &recent, snapshot.user_paused, snapshot.muted) {
+            if let Err(err) = build_menu(
+                &handle,
+                &language,
+                &recent,
+                snapshot.user_paused,
+                snapshot.muted,
+            ) {
                 tracing::warn!("cannot build tray menu: {err}");
             }
         });
@@ -89,7 +102,13 @@ fn build_menu(
     let next = MenuItem::with_id(app, "next", strings.next, true, None::<&str>)?;
     let recent_menu = Submenu::with_id(app, "recent", strings.recent, true)?;
     if recent.is_empty() {
-        recent_menu.append(&MenuItem::with_id(app, "recent-empty", strings.empty, false, None::<&str>)?)?;
+        recent_menu.append(&MenuItem::with_id(
+            app,
+            "recent-empty",
+            strings.empty,
+            false,
+            None::<&str>,
+        )?)?;
     }
     for (id, title) in recent {
         let label = if title.chars().count() > 48 {
@@ -97,13 +116,28 @@ fn build_menu(
         } else {
             title.clone()
         };
-        recent_menu.append(&MenuItem::with_id(app, format!("{RECENT_PREFIX}{id}"), label, true, None::<&str>)?)?;
+        recent_menu.append(&MenuItem::with_id(
+            app,
+            format!("{RECENT_PREFIX}{id}"),
+            label,
+            true,
+            None::<&str>,
+        )?)?;
     }
     let exit = MenuItem::with_id(app, "exit", strings.exit, true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(
         app,
-        &[&open, &separator()?, &pause, &mute, &next, &recent_menu, &separator()?, &exit],
+        &[
+            &open,
+            &separator()?,
+            &pause,
+            &mute,
+            &next,
+            &recent_menu,
+            &separator()?,
+            &exit,
+        ],
     )?;
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         tray.set_menu(Some(menu))?;
@@ -119,7 +153,9 @@ fn build_menu(
 
 /// Reflects the pause and mute state in the menu's check marks.
 pub fn update_state(app: &AppHandle, paused: bool, muted: bool) {
-    let Some(items) = app.try_state::<TrayState>() else { return };
+    let Some(items) = app.try_state::<TrayState>() else {
+        return;
+    };
     let items = items.inner().clone();
     if items.lock().shown == Some((paused, muted)) {
         return;
@@ -144,7 +180,9 @@ fn on_menu(app: &AppHandle, id: &str) {
             let app = app.clone();
             let id = id.to_string();
             tauri::async_runtime::spawn_blocking(move || {
-                let Some(state) = app.try_state::<AppState>() else { return };
+                let Some(state) = app.try_state::<AppState>() else {
+                    return;
+                };
                 let controller = &state.controller;
                 let result = match id.as_str() {
                     "pause" => {

@@ -33,7 +33,9 @@ impl Strings {
 
     /// Fills `{imported}` and `{failed}` in the import summary.
     pub fn import_summary(&self, imported: usize, failed: usize) -> String {
-        self.import_body.replace("{imported}", &imported.to_string()).replace("{failed}", &failed.to_string())
+        self.import_body
+            .replace("{imported}", &imported.to_string())
+            .replace("{failed}", &failed.to_string())
     }
 }
 
@@ -108,7 +110,11 @@ static UZ: Strings = Strings {
 
 /// Resolves a language setting (`"system"` or a code) to a string table.
 pub fn strings(language: &str) -> &'static Strings {
-    let code = if language == "system" { system_language() } else { language.to_string() };
+    let code = if language == "system" {
+        system_language()
+    } else {
+        language.to_string()
+    };
     match code.split(['-', '_']).next().unwrap_or("") {
         "ru" => &RU,
         "uz" => &UZ,

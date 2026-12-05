@@ -17,15 +17,21 @@ use livewall_protocol::Rect;
 use parking_lot::RwLock;
 use windows::core::{w, BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{
-    GetSystemPowerStatus, RegisterPowerSettingNotification, POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS,
+    GetSystemPowerStatus, RegisterPowerSettingNotification, POWERBROADCAST_SETTING,
+    SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification;
 use windows::Win32::System::SystemServices::{
-    GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING, GUID_CONSOLE_DISPLAY_STATE, GUID_POWER_SAVING_STATUS,
+    GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING, GUID_CONSOLE_DISPLAY_STATE,
+    GUID_POWER_SAVING_STATUS,
 };
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -77,15 +83,20 @@ pub struct SystemWatcher {
 impl SystemWatcher {
     /// Starts the watcher thread. `callback` runs on that thread whenever
     /// the conditions change (and once initially).
-    pub fn start(games: Arc<RwLock<Vec<String>>>, callback: impl Fn(SystemConditions) + Send + 'static) -> Self {
+    pub fn start(
+        games: Arc<RwLock<Vec<String>>>,
+        callback: impl Fn(SystemConditions) + Send + 'static,
+    ) -> Self {
         let hwnd = Arc::new(AtomicIsize::new(0));
         let shared = hwnd.clone();
         let callback: Callback = Box::new(callback);
-        let spawned = std::thread::Builder::new().name("system-watcher".into()).spawn(move || unsafe {
-            if let Err(err) = run(shared, games, callback) {
-                tracing::error!("system watcher stopped: {err}");
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("system-watcher".into())
+            .spawn(move || unsafe {
+                if let Err(err) = run(shared, games, callback) {
+                    tracing::error!("system watcher stopped: {err}");
+                }
+            });
         if let Err(err) = spawned {
             tracing::error!("cannot start system watcher: {err}");
         }
@@ -97,13 +108,22 @@ impl SystemWatcher {
         let hwnd = self.hwnd.load(Ordering::Acquire);
         if hwnd != 0 {
             unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_REFRESH, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    WM_APP_REFRESH,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
             }
         }
     }
 }
 
-unsafe fn run(shared: Arc<AtomicIsize>, games: Arc<RwLock<Vec<String>>>, callback: Callback) -> Result<(), String> {
+unsafe fn run(
+    shared: Arc<AtomicIsize>,
+    games: Arc<RwLock<Vec<String>>>,
+    callback: Callback,
+) -> Result<(), String> {
     let instance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
     let class = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
@@ -128,9 +148,15 @@ unsafe fn run(shared: Arc<AtomicIsize>, games: Arc<RwLock<Vec<String>>>, callbac
     )
     .map_err(|e| format!("cannot create watcher window: {e}"))?;
 
-    for guid in [&GUID_ACDC_POWER_SOURCE, &GUID_POWER_SAVING_STATUS, &GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_CONSOLE_DISPLAY_STATE]
-    {
-        if let Err(err) = RegisterPowerSettingNotification(HANDLE(hwnd.0), guid, DEVICE_NOTIFY_WINDOW_HANDLE) {
+    for guid in [
+        &GUID_ACDC_POWER_SOURCE,
+        &GUID_POWER_SAVING_STATUS,
+        &GUID_BATTERY_PERCENTAGE_REMAINING,
+        &GUID_CONSOLE_DISPLAY_STATE,
+    ] {
+        if let Err(err) =
+            RegisterPowerSettingNotification(HANDLE(hwnd.0), guid, DEVICE_NOTIFY_WINDOW_HANDLE)
+        {
             tracing::warn!("power notification unavailable: {err}");
         }
     }
@@ -143,15 +169,29 @@ unsafe fn run(shared: Arc<AtomicIsize>, games: Arc<RwLock<Vec<String>>>, callbac
         (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
         (EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH),
     ] {
-        SetWinEventHook(min, max, None, Some(win_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        SetWinEventHook(
+            min,
+            max,
+            None,
+            Some(win_event),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
     }
 
     let mut conditions = SystemConditions::default();
     read_power_status(&mut conditions);
     conditions.remote_session = GetSystemMetrics(SM_REMOTESESSION) != 0;
     STATE.with(|state| {
-        *state.borrow_mut() =
-            Some(State { hwnd, conditions, games, callback, location_hook: None, hooked_thread: 0 });
+        *state.borrow_mut() = Some(State {
+            hwnd,
+            conditions,
+            games,
+            callback,
+            location_hook: None,
+            hooked_thread: 0,
+        });
     });
     shared.store(hwnd.0 as isize, Ordering::Release);
     evaluate_windows();
@@ -187,7 +227,9 @@ fn notify() {
 fn update(change: impl FnOnce(&mut SystemConditions)) {
     let changed = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let Some(state) = state.as_mut() else { return false };
+        let Some(state) = state.as_mut() else {
+            return false;
+        };
         let before = state.conditions.clone();
         change(&mut state.conditions);
         before != state.conditions
@@ -206,13 +248,20 @@ unsafe extern "system" fn win_event(
     _thread: u32,
     _time: u32,
 ) {
-    if event == EVENT_OBJECT_LOCATIONCHANGE && (id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32) {
+    if event == EVENT_OBJECT_LOCATIONCHANGE
+        && (id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32)
+    {
         return;
     }
     schedule();
 }
 
-unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match msg {
         WM_TIMER if wparam.0 == TIMER_EVALUATE => {
             let _ = KillTimer(Some(hwnd), TIMER_EVALUATE);
@@ -271,7 +320,8 @@ fn read_power_status(conditions: &mut SystemConditions) {
         conditions.has_battery = status.BatteryFlag != 128 && status.BatteryFlag != 255;
         conditions.on_battery = status.ACLineStatus == 0;
         conditions.battery_saver = status.SystemStatusFlag == 1;
-        conditions.battery_percent = (status.BatteryLifePercent <= 100).then_some(status.BatteryLifePercent);
+        conditions.battery_percent =
+            (status.BatteryLifePercent <= 100).then_some(status.BatteryLifePercent);
     }
 }
 
@@ -288,14 +338,23 @@ struct Coverage {
 }
 
 fn evaluate_windows() {
-    let mut coverage = Coverage { fullscreen: Vec::new(), maximized: Vec::new() };
+    let mut coverage = Coverage {
+        fullscreen: Vec::new(),
+        maximized: Vec::new(),
+    };
     unsafe {
-        let _ = EnumWindows(Some(inspect_window), LPARAM(&mut coverage as *mut Coverage as isize));
+        let _ = EnumWindows(
+            Some(inspect_window),
+            LPARAM(&mut coverage as *mut Coverage as isize),
+        );
     }
     let foreground = unsafe { GetForegroundWindow() };
     rehook_foreground(foreground);
-    let games = STATE.with(|state| state.borrow().as_ref().map(|s| s.games.read().clone())).unwrap_or_default();
-    let exclusive = unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
+    let games = STATE
+        .with(|state| state.borrow().as_ref().map(|s| s.games.read().clone()))
+        .unwrap_or_default();
+    let exclusive =
+        unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
     let listed = !games.is_empty()
         && !foreground.is_invalid()
         && process_name(foreground).is_some_and(|name| games.iter().any(|g| g == &name));
@@ -362,7 +421,10 @@ unsafe extern "system" fn inspect_window(hwnd: HWND, data: LPARAM) -> BOOL {
     if monitor.is_invalid() {
         return BOOL::from(true);
     }
-    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
     if !GetMonitorInfoW(monitor, &mut info).as_bool() {
         return BOOL::from(true);
     }
@@ -372,7 +434,9 @@ unsafe extern "system" fn inspect_window(hwnd: HWND, data: LPARAM) -> BOOL {
         if !coverage.fullscreen.contains(&monitor_rect) {
             coverage.fullscreen.push(monitor_rect);
         }
-    } else if (IsZoomed(hwnd).as_bool() || covers(&bounds, &info.rcWork)) && !coverage.maximized.contains(&monitor_rect) {
+    } else if (IsZoomed(hwnd).as_bool() || covers(&bounds, &info.rcWork))
+        && !coverage.maximized.contains(&monitor_rect)
+    {
         coverage.maximized.push(monitor_rect);
     }
     BOOL::from(true)
@@ -387,7 +451,12 @@ fn covers(window: &RECT, area: &RECT) -> bool {
 }
 
 fn to_rect(rect: &RECT) -> Rect {
-    Rect { x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top }
+    Rect {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+    }
 }
 
 unsafe fn window_bounds(hwnd: HWND) -> RECT {
@@ -406,7 +475,8 @@ unsafe fn window_bounds(hwnd: HWND) -> RECT {
 
 unsafe fn is_cloaked(hwnd: HWND) -> bool {
     let mut cloaked = 0u32;
-    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4).is_ok() && cloaked != 0
+    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4).is_ok()
+        && cloaked != 0
 }
 
 /// Lower-case executable name of the process owning `hwnd`.
@@ -420,10 +490,17 @@ fn process_name(hwnd: HWND) -> Option<String> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buffer = [0u16; 1024];
         let mut size = buffer.len() as u32;
-        let result = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut size);
+        let result = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut size,
+        );
         let _ = CloseHandle(process);
         result.ok()?;
         let path = from_wide(&buffer[..size as usize]);
-        std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase())
+        std::path::Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
     }
 }

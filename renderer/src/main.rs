@@ -48,7 +48,7 @@ fn main() {
         Err(err) => {
             tracing::error!("renderer failed: {err:?}");
             ipc::send_event(&livewall_protocol::Event::Error {
-                message: format!("{err}"),
+                message: err.to_string(),
             });
             1
         }

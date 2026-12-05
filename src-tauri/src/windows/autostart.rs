@@ -3,11 +3,9 @@
 use windows::core::w;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-    KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
-
-
 
 const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const VALUE_NAME: windows::core::PCWSTR = w!("LiveWall");
@@ -44,7 +42,10 @@ fn open_run_key() -> Result<Key, String> {
         )
     };
     if status != ERROR_SUCCESS {
-        return Err(format!("cannot open the startup registry key (error {})", status.0));
+        return Err(format!(
+            "cannot open the startup registry key (error {})",
+            status.0
+        ));
     }
     Ok(Key(key))
 }
@@ -65,18 +66,30 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
         }
     };
     if status != ERROR_SUCCESS {
-        return Err(format!("cannot update the startup registry key (error {})", status.0));
+        return Err(format!(
+            "cannot update the startup registry key (error {})",
+            status.0
+        ));
     }
     Ok(())
 }
 
 /// Whether autostart is registered for the current executable.
 pub fn is_enabled() -> bool {
-    let Ok(key) = open_run_key() else { return false };
+    let Ok(key) = open_run_key() else {
+        return false;
+    };
     let mut buffer = [0u16; 1024];
     let mut size = (buffer.len() * 2) as u32;
     let status = unsafe {
-        RegQueryValueExW(key.0, VALUE_NAME, None, None, Some(buffer.as_mut_ptr().cast()), Some(&mut size))
+        RegQueryValueExW(
+            key.0,
+            VALUE_NAME,
+            None,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
     };
     if status != ERROR_SUCCESS {
         return false;
@@ -94,4 +107,3 @@ pub fn sync(enabled: bool) {
         }
     }
 }
-

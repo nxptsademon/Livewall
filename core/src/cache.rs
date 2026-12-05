@@ -100,7 +100,7 @@ pub fn clear_logs(paths: &AppPaths) -> u64 {
         .filter_map(|e| e.ok())
         .filter_map(|e| Some((e.path(), e.metadata().ok()?.modified().ok()?)))
         .collect();
-    files.sort_by(|a, b| b.1.cmp(&a.1));
+    files.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     let mut seen_prefixes = HashSet::new();
     let mut freed = 0;
     for (path, _) in files {

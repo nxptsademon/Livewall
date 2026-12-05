@@ -159,8 +159,10 @@ impl Library {
         hash: &str,
         origin: WallpaperOrigin,
     ) -> Result<NewWallpaper> {
-        let mut defaults = RenderSettings::default();
-        defaults.fit = settings.playback.fit;
+        let mut defaults = RenderSettings {
+            fit: settings.playback.fit,
+            ..Default::default()
+        };
         defaults.playback.muted = settings.playback.muted;
         defaults.playback.volume = settings.playback.volume;
 
@@ -562,7 +564,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut events = 0;
         let report = library.import(
-            &[media.clone()],
+            std::slice::from_ref(&media),
             &settings,
             WallpaperOrigin::Local,
             &cancel,
@@ -642,7 +644,7 @@ mod tests {
         let media = dir.path().join("keep.gif");
         std::fs::write(&media, b"gif").unwrap();
         let report = library.import(
-            &[media.clone()],
+            std::slice::from_ref(&media),
             &settings,
             WallpaperOrigin::Local,
             &AtomicBool::new(false),

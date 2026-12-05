@@ -175,8 +175,7 @@ pub fn read_manifest(package: &Path) -> Result<Manifest> {
         std::fs::read_to_string(package.join(MANIFEST))
             .context(|| format!("cannot read {}", package.join(MANIFEST).display()))?
     } else {
-        let file =
-            File::open(package).context(|| format!("cannot open {}", package.display()))?;
+        let file = File::open(package).context(|| format!("cannot open {}", package.display()))?;
         let mut archive = ZipArchive::new(BufReader::new(file))?;
         let mut raw = String::new();
         archive
