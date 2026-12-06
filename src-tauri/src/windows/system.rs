@@ -14,8 +14,14 @@
 //! re-evaluating on `EVENT_OBJECT_CLOAKED`/`UNCLOAKED`, a maximised window
 //! left behind on the previous desktop would keep the wallpaper suspended on
 //! the new one.
+//!
+//! Shell overlays (Task View, Alt+Tab, the desktop switcher) are full-screen
+//! Explorer windows that stay around after they close; they never count as
+//! covering the desktop. While a window does cover a monitor, its thread is
+//! hooked for hide/destroy so the wallpaper resumes the moment it goes away.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
 
@@ -68,6 +74,12 @@ const IGNORED_CLASSES: &[&str] = &[
     "LiveWallWatcher",
 ];
 
+/// Windows of `explorer.exe` that are real applications (File Explorer).
+/// Every other Explorer window is shell UI: Task View, Alt+Tab, the virtual
+/// desktop switcher, search and notification overlays. Those are often
+/// full-screen and may stay visible (but empty) after closing.
+const EXPLORER_APP_CLASSES: &[&str] = &["CabinetWClass", "ExploreWClass"];
+
 type Callback = Box<dyn Fn(SystemConditions) + Send>;
 
 struct State {
@@ -77,6 +89,9 @@ struct State {
     callback: Callback,
     location_hook: Option<HWINEVENTHOOK>,
     hooked_thread: u32,
+    /// Hide/destroy hooks on the threads of windows that currently cover a
+    /// monitor, keyed by thread id.
+    coverage_hooks: HashMap<u32, HWINEVENTHOOK>,
 }
 
 thread_local! {
@@ -201,6 +216,7 @@ unsafe fn run(
             callback,
             location_hook: None,
             hooked_thread: 0,
+            coverage_hooks: HashMap::new(),
         });
     });
     shared.store(hwnd.0 as isize, Ordering::Release);
@@ -260,7 +276,12 @@ unsafe extern "system" fn win_event(
 ) {
     let window_event = matches!(
         event,
-        EVENT_OBJECT_LOCATIONCHANGE | EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED
+        EVENT_OBJECT_LOCATIONCHANGE
+            | EVENT_OBJECT_CLOAKED
+            | EVENT_OBJECT_UNCLOAKED
+            | EVENT_OBJECT_DESTROY
+            | EVENT_OBJECT_SHOW
+            | EVENT_OBJECT_HIDE
     );
     if window_event && (id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32) {
         return;
@@ -347,12 +368,18 @@ pub fn has_battery() -> bool {
 struct Coverage {
     fullscreen: Vec<Rect>,
     maximized: Vec<Rect>,
+    /// (process id, thread id) of every covering window.
+    threads: Vec<(u32, u32)>,
+    /// "class (process)" of every covering window, for the log.
+    culprits: Vec<String>,
 }
 
 fn evaluate_windows() {
     let mut coverage = Coverage {
         fullscreen: Vec::new(),
         maximized: Vec::new(),
+        threads: Vec::new(),
+        culprits: Vec::new(),
     };
     unsafe {
         let _ = EnumWindows(
@@ -362,6 +389,20 @@ fn evaluate_windows() {
     }
     let foreground = unsafe { GetForegroundWindow() };
     rehook_foreground(foreground);
+    hook_coverage(&coverage.threads);
+    let changed = STATE.with(|state| {
+        state.borrow().as_ref().is_some_and(|s| {
+            s.conditions.fullscreen != coverage.fullscreen
+                || s.conditions.maximized != coverage.maximized
+        })
+    });
+    if changed {
+        if coverage.culprits.is_empty() {
+            tracing::info!("desktop is no longer covered");
+        } else {
+            tracing::info!(windows = ?coverage.culprits, "desktop covered");
+        }
+    }
     let games = STATE
         .with(|state| state.borrow().as_ref().map(|s| s.games.read().clone()))
         .unwrap_or_default();
@@ -412,6 +453,45 @@ fn rehook_foreground(foreground: HWND) {
     });
 }
 
+/// Hooks hide/destroy on the threads of the windows that currently cover a
+/// monitor, and drops hooks for threads that no longer do. Scoped to those
+/// threads, so other windows' events never reach us.
+fn hook_coverage(threads: &[(u32, u32)]) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(state) = state.as_mut() else { return };
+        state.coverage_hooks.retain(|thread, hook| {
+            let keep = threads.iter().any(|(_, t)| t == thread);
+            if !keep {
+                unsafe {
+                    let _ = UnhookWinEvent(*hook);
+                }
+            }
+            keep
+        });
+        for &(pid, thread) in threads {
+            if state.coverage_hooks.contains_key(&thread) || pid == std::process::id() {
+                continue;
+            }
+            // DESTROY, SHOW and HIDE are one contiguous range.
+            let hook = unsafe {
+                SetWinEventHook(
+                    EVENT_OBJECT_DESTROY,
+                    EVENT_OBJECT_HIDE,
+                    None,
+                    Some(win_event),
+                    pid,
+                    thread,
+                    WINEVENT_OUTOFCONTEXT,
+                )
+            };
+            if !hook.is_invalid() {
+                state.coverage_hooks.insert(thread, hook);
+            }
+        }
+    });
+}
+
 unsafe extern "system" fn inspect_window(hwnd: HWND, data: LPARAM) -> BOOL {
     let coverage = &mut *(data.0 as *mut Coverage);
     if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_cloaked(hwnd) {
@@ -442,15 +522,30 @@ unsafe extern "system" fn inspect_window(hwnd: HWND, data: LPARAM) -> BOOL {
     }
     let bounds = window_bounds(hwnd);
     let monitor_rect = to_rect(&info.rcMonitor);
-    if covers(&bounds, &info.rcMonitor) {
-        if !coverage.fullscreen.contains(&monitor_rect) {
-            coverage.fullscreen.push(monitor_rect);
-        }
-    } else if (IsZoomed(hwnd).as_bool() || covers(&bounds, &info.rcWork))
-        && !coverage.maximized.contains(&monitor_rect)
-    {
-        coverage.maximized.push(monitor_rect);
+    let fullscreen = covers(&bounds, &info.rcMonitor);
+    let maximized = !fullscreen && (IsZoomed(hwnd).as_bool() || covers(&bounds, &info.rcWork));
+    if !fullscreen && !maximized {
+        return BOOL::from(true);
     }
+    // Only covering windows get this far, so the process lookup is rare.
+    let process = process_name(hwnd).unwrap_or_default();
+    if process == "explorer.exe" && !EXPLORER_APP_CLASSES.contains(&class_name.as_str()) {
+        return BOOL::from(true);
+    }
+    let list = if fullscreen {
+        &mut coverage.fullscreen
+    } else {
+        &mut coverage.maximized
+    };
+    if !list.contains(&monitor_rect) {
+        list.push(monitor_rect);
+    }
+    let mut pid = 0u32;
+    let thread = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if thread != 0 && !coverage.threads.contains(&(pid, thread)) {
+        coverage.threads.push((pid, thread));
+    }
+    coverage.culprits.push(format!("{class_name} ({process})"));
     BOOL::from(true)
 }
 

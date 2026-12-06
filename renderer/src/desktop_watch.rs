@@ -14,6 +14,12 @@
 //!   and keys that do not exist yet (no second desktop was ever created)
 //!   are picked up as soon as Explorer creates them.
 //!
+//! * **Foreground changes** to the desktop itself (clicking the desktop,
+//!   leaving Task View, Win+D) and Explorer's full-screen shell overlays
+//!   (Task View, Alt+Tab, the desktop switcher) opening or closing. Explorer
+//!   rearranges the desktop windows behind those overlays without any event
+//!   of its own.
+//!
 //! Every relevant event becomes a [`Signal::Desktop`] for the UI thread,
 //! where [`crate::attach::Guard`] coalesces them into a single check.
 
@@ -22,8 +28,12 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc;
 
 use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_NOTIFY,
@@ -35,10 +45,11 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetAncestor, GetClassNameW, GetDesktopWindow, GetMessageW, PeekMessageW,
-    PostThreadMessageW, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE,
-    EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, GA_PARENT, MSG, OBJID_WINDOW,
-    PM_NOREMOVE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_USER,
+    DispatchMessageW, GetAncestor, GetClassNameW, GetDesktopWindow, GetMessageW, GetWindowRect,
+    PeekMessageW, PostThreadMessageW, TranslateMessage, CHILDID_SELF, EVENT_OBJECT_CLOAKED,
+    EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW,
+    EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, GA_PARENT, MSG, OBJID_WINDOW, PM_NOREMOVE,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_USER,
 };
 
 use crate::attach::{Trigger, WindowId};
@@ -125,6 +136,21 @@ fn hook_thread(sender: SignalSender, ready: mpsc::Sender<u32>) {
     let mut hooks: Vec<HWINEVENTHOOK> = Vec::new();
     let mut hooked_pid = 0u32;
     unsafe {
+        // Returning to the desktop (clicking it, closing Task View, Win+D)
+        // makes a desktop window the foreground. Foreground changes are
+        // rare enough to watch system-wide.
+        let foreground = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(on_event),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        if foreground.is_invalid() {
+            tracing::warn!("cannot watch foreground changes");
+        }
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.hwnd.is_invalid() && msg.message == WM_APP_WATCH {
                 let pid = msg.wParam.0 as u32;
@@ -203,24 +229,60 @@ unsafe extern "system" fn on_event(
     if hwnd.is_invalid() {
         return;
     }
-    let relevant = if event == EVENT_OBJECT_REORDER {
+    let trigger = if event == EVENT_SYSTEM_FOREGROUND {
+        // System-wide: only the desktop itself becoming active matters.
+        (is_watched(hwnd) || is_desktop_window(hwnd)).then_some(Trigger::ShellTransition)
+    } else if event == EVENT_OBJECT_REORDER {
         // Reported for the parent whose children changed order.
-        is_watched(hwnd)
+        is_watched(hwnd).then_some(Trigger::HostChanged)
     } else if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
-        false
-    } else if event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW {
-        is_watched(hwnd) || is_desktop_window(hwnd)
+        None
+    } else if is_watched(hwnd)
+        || ((event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW) && is_desktop_window(hwnd))
+    {
+        Some(Trigger::HostChanged)
+    } else if event != EVENT_OBJECT_CREATE
+        && event != EVENT_OBJECT_DESTROY
+        && is_shell_overlay(hwnd)
+    {
+        // Task View, Alt+Tab or the desktop switcher opening or closing.
+        Some(Trigger::ShellTransition)
     } else {
-        // DESTROY, HIDE, CLOAKED, UNCLOAKED.
-        is_watched(hwnd)
+        None
     };
-    if relevant {
+    if let Some(trigger) = trigger {
         HOOK_SENDER.with(|sender| {
             if let Some(sender) = sender.borrow().as_ref() {
-                sender.send(Signal::Desktop(Trigger::HostChanged));
+                sender.send(Signal::Desktop(trigger));
             }
         });
     }
+}
+
+/// A top-level Explorer window covering a whole monitor: the full-screen
+/// shell overlays (Task View, Alt+Tab, the virtual desktop switcher). Only
+/// called for Explorer's own show/hide/cloak events.
+unsafe fn is_shell_overlay(hwnd: HWND) -> bool {
+    if GetAncestor(hwnd, GA_PARENT) != GetDesktopWindow() {
+        return false;
+    }
+    let mut rect = RECT::default();
+    if GetWindowRect(hwnd, &mut rect).is_err() {
+        return false;
+    }
+    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if monitor.is_invalid() || !GetMonitorInfoW(monitor, &mut info).as_bool() {
+        return false;
+    }
+    let area = info.rcMonitor;
+    rect.left <= area.left
+        && rect.top <= area.top
+        && rect.right >= area.right
+        && rect.bottom >= area.bottom
 }
 
 // --------------------------------------------------------------- registry

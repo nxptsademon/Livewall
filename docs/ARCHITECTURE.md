@@ -109,6 +109,11 @@ check:
   `Explorer\VirtualDesktops`, Windows 10 under
   `Explorer\SessionInfo\<session>\VirtualDesktops`.
 - `WM_SETTINGCHANGE` with `SPI_SETDESKWALLPAPER`.
+- The desktop becoming the foreground window (clicking the desktop,
+  leaving Task View, Win+D), and Explorer's full-screen overlays opening or
+  closing. Explorer rearranges the desktop behind those overlays without
+  an event of its own, so these get a second check once the closing
+  animation has finished.
 - The `TaskbarCreated` broadcast (Explorer restarted).
 - Display changes.
 - `WM_DESTROY` on one of our windows.
@@ -188,6 +193,14 @@ The watcher is entirely event-driven:
   doesn't hide or minimise the previous desktop's windows; it *cloaks*
   them, after the foreground change has already been reported. Cloaked
   windows never count as covering a monitor.
+- Explorer's shell overlays (Task View, Alt+Tab, the virtual desktop
+  switcher) are full-screen windows that can stay around after closing.
+  Only real Explorer application windows (File Explorer) count as covering.
+- While a window covers a monitor, its thread is hooked for hide/destroy,
+  so the wallpaper resumes the moment that window goes away. These hooks
+  are scoped to the covering windows' threads and removed afterwards.
+- Every change in coverage is logged with the windows responsible
+  (`desktop covered windows=[...]`).
 - Bursts of events are coalesced with a 150 ms timer before the window
   layout is evaluated.
 

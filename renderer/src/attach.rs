@@ -171,6 +171,10 @@ pub enum Trigger {
     HostChanged,
     /// The current virtual desktop changed.
     VirtualDesktopSwitched,
+    /// A shell overlay (Task View, Alt+Tab, desktop switcher) opened or
+    /// closed, or the desktop became the foreground window. Explorer may
+    /// still be animating, so a second check follows once it has settled.
+    ShellTransition,
     /// The system wallpaper changed (per-desktop wallpapers on Windows 11).
     WallpaperChanged,
     /// The taskbar was recreated: Explorer restarted.
@@ -189,6 +193,7 @@ impl Trigger {
             // Explorer usually changes several windows in a row.
             Trigger::HostChanged
             | Trigger::VirtualDesktopSwitched
+            | Trigger::ShellTransition
             | Trigger::WallpaperChanged
             | Trigger::DisplayChanged => COALESCE,
             // The new Explorer needs a moment to create the desktop.
@@ -220,6 +225,8 @@ pub enum Outcome {
 pub const COALESCE: Duration = Duration::from_millis(30);
 /// Check again after a repair, once Explorer's transition has finished.
 pub const FOLLOW_UP: Duration = Duration::from_millis(450);
+/// Second check after a shell transition (Task View closes with a fade).
+pub const SETTLE: Duration = Duration::from_millis(600);
 /// Consecutive repairs before we assume Explorer is fighting us.
 pub const MAX_CORRECTIONS: u32 = 4;
 /// Pause between correction rounds when Explorer keeps undoing them.
@@ -237,6 +244,8 @@ fn retry_delay(attempt: u32) -> Duration {
 #[derive(Debug, Default)]
 pub struct Guard {
     due: Option<Instant>,
+    /// Extra check once a shell transition has finished animating.
+    settle: Option<Instant>,
     corrections: u32,
     quiet_until: Option<Instant>,
     retries: u32,
@@ -251,20 +260,31 @@ impl Guard {
             }
         }
         self.due = Some(self.due.map_or(at, |due| due.min(at)));
+        if trigger == Trigger::ShellTransition {
+            // Later events push the settle check back: it runs once the
+            // burst of transition events is over.
+            self.settle = Some(at.max(now + SETTLE));
+        }
     }
 
     pub fn deadline(&self) -> Option<Instant> {
-        self.due
+        match (self.due, self.settle) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
-    /// Returns `true` (and clears the schedule) when a check is due.
+    /// Returns `true` (and clears what was due) when a check is due.
     pub fn take_due(&mut self, now: Instant) -> bool {
-        if self.due.is_some_and(|due| now >= due) {
+        let due = self.due.is_some_and(|due| now >= due);
+        let settle = self.settle.is_some_and(|settle| now >= settle);
+        if due {
             self.due = None;
-            true
-        } else {
-            false
         }
+        if settle {
+            self.settle = None;
+        }
+        due || settle
     }
 
     /// Records the result of a check. Returns `true` when the desktop has
@@ -496,6 +516,23 @@ mod tests {
         assert_eq!(guard.deadline(), Some(now + COALESCE));
         assert!(!guard.take_due(now + Duration::from_millis(29)));
         assert!(guard.take_due(now + COALESCE));
+        assert_eq!(guard.deadline(), None);
+    }
+
+    #[test]
+    fn leaving_task_view_is_checked_again_after_the_animation() {
+        let now = Instant::now();
+        let mut guard = Guard::default();
+        // Task View hides, then the desktop becomes the foreground window.
+        guard.request(now, Trigger::ShellTransition);
+        guard.request(now + Duration::from_millis(100), Trigger::ShellTransition);
+        assert!(guard.take_due(now + COALESCE));
+        guard.finish(now + COALESCE, Outcome::Consistent);
+        // The settle check is measured from the last event of the burst.
+        let settle = now + Duration::from_millis(100) + SETTLE;
+        assert_eq!(guard.deadline(), Some(settle));
+        assert!(!guard.take_due(settle - Duration::from_millis(1)));
+        assert!(guard.take_due(settle));
         assert_eq!(guard.deadline(), None);
     }
 

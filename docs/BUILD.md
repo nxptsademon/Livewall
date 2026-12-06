@@ -52,9 +52,21 @@ npm run app:portable
 ```
 
 The scripts detect that they are not running on Windows and add
-`--runner cargo-xwin --target x86_64-pc-windows-msvc` automatically. The
-NSIS installer and MSI have to be built on Windows (WiX and makensis are
-Windows tools); the GitHub Actions workflow does that on `windows-latest`.
+`--runner cargo-xwin --target x86_64-pc-windows-msvc` automatically.
+
+The NSIS installer (`LiveWall_<version>_x64-setup.exe`) can also be
+cross-built. It needs `makensis`, and the Tauri CLI insists on finding a
+Linux tray library even for Windows targets:
+
+```bash
+sudo apt install nsis libayatana-appindicator3-dev
+node scripts/build-renderer.mjs
+npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
+```
+
+The installer is written to
+`target/x86_64-pc-windows-msvc/release/bundle/nsis/`. The MSI needs WiX,
+which only runs on Windows; the GitHub Actions workflow builds both there.
 
 Type-checking the Windows crates from Linux is quick:
 
@@ -95,7 +107,11 @@ cargo clippy --workspace -- -D warnings
 
 1. **test**: unit tests, TypeScript type-check and clippy on `windows-latest`.
 2. **build**: renderer, `tauri build` and the portable zip. The installer,
-   MSI and zip are uploaded as workflow artifacts.
+   MSI and zip are uploaded as workflow artifacts. GitHub always zips
+   workflow artifacts.
+3. **release**: on a `v*` tag (for example `v1.0.1`), the installer `.exe`,
+   the MSI and the portable zip are attached as separate files to a GitHub
+   Release, so the `.exe` can be downloaded directly.
 
 ## Icons
 
